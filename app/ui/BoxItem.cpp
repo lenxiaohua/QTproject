@@ -39,12 +39,16 @@ QPainterPath BoxItem::shape() const
 {
     QPainterPath path;
     path.addRect(QRectF(0, 0, m_size.width(), m_size.height()));
-    if (isSelected()) {
-        path.addRect(handleRect(TopLeft));
-        path.addRect(handleRect(TopRight));
-        path.addRect(handleRect(BottomLeft));
-        path.addRect(handleRect(BottomRight));
-    }
+    // 四个角始终参与命中，不跟着 isSelected 走。
+    //
+    // 原来的写法只在选中时才把手柄算进 shape，可自动打框生成的框是未选中的，
+    // 而四角恰好落在矩形边界上 —— QRectF 的右/下边界是开区间，QPainterPath
+    // 的 contains() 在边界上返回 false，于是"按在角上想拉一下"整个事件穿透
+    // 到下面的图片，变成了画新框。实测：未选中拉右下角，框一点没变。
+    path.addRect(handleRect(TopLeft));
+    path.addRect(handleRect(TopRight));
+    path.addRect(handleRect(BottomLeft));
+    path.addRect(handleRect(BottomRight));
     return path;
 }
 
@@ -145,7 +149,7 @@ void BoxItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
     painter->drawText(textRect.adjusted(5, 0, -3, 0),
                       Qt::AlignVCenter | Qt::AlignLeft, text);
 
-    if (selected) {
+    if (selected || m_hoverOnHandle) {
         painter->setPen(QPen(color.darker(170), 1.0));
         painter->setBrush(Qt::white);
         painter->drawRect(handleRect(TopLeft));
@@ -157,8 +161,9 @@ void BoxItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, Q
 
 BoxItem::Handle BoxItem::handleAt(const QPointF &localPos) const
 {
-    if (!isSelected())
-        return NoHandle;
+    // 不判断 isSelected：mousePressEvent 里已经先 setSelected(true) 了，
+    // 但 hover 判断发生在选中之前，加上这个条件会让"未选中时悬停到角"
+    // 拿不到对角光标，用户看不出这里能拉。
     const qreal pad = 3.0;
     if (handleRect(TopLeft).adjusted(-pad, -pad, pad, pad).contains(localPos))
         return TopLeft;
@@ -189,7 +194,10 @@ void BoxItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
         return;
     }
 
-    if (QRectF(0, 0, m_size.width(), m_size.height()).contains(event->pos())) {
+    // 边界放宽 1px：QRectF::contains 对右/下边界是开区间，正好按在边线上
+    // 会既不算手柄也不算框内，白白吞掉一次拖动。
+    if (QRectF(0, 0, m_size.width(), m_size.height())
+            .adjusted(-1.0, -1.0, 1.0, 1.0).contains(event->pos())) {
         m_moving = true;
         m_dragStartScene = event->scenePos();
         m_dragStartPos = pos();
@@ -235,9 +243,25 @@ void BoxItem::hoverMoveEvent(QGraphicsSceneHoverEvent *event)
     QGraphicsObject::hoverMoveEvent(event);
 }
 
+void BoxItem::hoverLeaveEvent(QGraphicsSceneHoverEvent *event)
+{
+    if (m_hoverOnHandle) {
+        m_hoverOnHandle = false;
+        update();
+    }
+    QGraphicsObject::hoverLeaveEvent(event);
+}
+
 void BoxItem::updateHoverCursor(const QPointF &localPos)
 {
     const Handle handle = handleAt(localPos);
+
+    const bool onHandle = handle != NoHandle;
+    if (onHandle != m_hoverOnHandle) {
+        m_hoverOnHandle = onHandle;
+        update();
+    }
+
     switch (handle) {
     case TopLeft:
     case BottomRight:

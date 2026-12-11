@@ -49,6 +49,9 @@ BoxItem *CanvasScene::addBox(const QRectF &rect, const QString &className, int c
 {
     auto *box = new BoxItem(rect, className, classId);
     addItem(box);
+    // 拖动 / 拉角时实时把新坐标送到状态栏。BoxItem 每帧都 emit boxChanged，
+    // 不连这一步的话，拖完框只有尺寸变了、界面文字纹丝不动，看着像没生效。
+    connect(box, &BoxItem::boxChanged, this, [this](BoxItem *) { emitSelectionInfo(); });
     return box;
 }
 
@@ -237,21 +240,28 @@ void CanvasScene::cancelDrawing()
 
 void CanvasScene::emitSelectionInfo()
 {
-    const QList<QGraphicsItem *> selected = selectedItems();
+    BoxItem *only = nullptr;
     int count = 0;
-    QString detail;
-    for (QGraphicsItem *item : selected) {
+    for (QGraphicsItem *item : selectedItems()) {
         if (item->type() != BoxItem::Type)
             continue;
-        auto *box = static_cast<BoxItem *>(item);
+        only = static_cast<BoxItem *>(item);
         ++count;
-        if (count == 1)
-            detail = tr("%1 [%2]").arg(box->className()).arg(box->classId());
     }
-    if (count == 0)
+    if (count == 0) {
         emit selectionInfo(tr("未选中框"));
-    else if (count == 1)
-        emit selectionInfo(tr("选中 %1 个框：%2").arg(count).arg(detail));
-    else
+        return;
+    }
+    if (count > 1 || !only) {
         emit selectionInfo(tr("选中 %1 个框").arg(count));
+        return;
+    }
+    const QRectF r = only->boxRect();
+    emit selectionInfo(tr("%1[%2]  x=%3 y=%4  %5x%6")
+                           .arg(only->className())
+                           .arg(only->classId())
+                           .arg(qRound(r.x()))
+                           .arg(qRound(r.y()))
+                           .arg(qRound(r.width()))
+                           .arg(qRound(r.height())));
 }

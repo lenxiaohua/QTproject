@@ -408,8 +408,13 @@ void MainWindow::buildStatusBar()
     m_hintLabel = new QLabel(this);
     m_hintLabel->setStyleSheet(QStringLiteral("color:#555;"));
     m_selectionLabel = new QLabel(tr("未选中框"), this);
+    // 拖动框时这里要实时显示坐标和尺寸，文本比"未选中框"长得多。
+    // 不设下限的话，左侧状态消息一占位，它就被挤成"选中 1 个"这种残句。
+    m_selectionLabel->setMinimumWidth(210);
     m_posLabel = new QLabel(tr("x: -  y: -"), this);
+    m_posLabel->setMinimumWidth(118);
     m_zoomLabel = new QLabel(tr("100%"), this);
+    m_zoomLabel->setMinimumWidth(46);
 
     statusBar()->addWidget(m_statusLabel, 0);
     statusBar()->addWidget(m_hintLabel, 1);
@@ -1430,7 +1435,10 @@ void MainWindow::autoBoxCurrent()
         m_scene->clearBoxes();
     }
 
-    m_scene->addBox(box, cls, classIdForName(cls));
+    // 生成后立刻选中：选中态才画四角手柄，也才能直接拉着改大小。
+    // 不选中的话，用户看到的只是一个画好的框，想收一点边无从下手。
+    if (BoxItem *created = m_scene->addBox(box, cls, classIdForName(cls)))
+        m_scene->selectBox(created);
     onBoxesChanged();
 
     const qreal areaRatio = box.width() * box.height()

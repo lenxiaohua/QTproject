@@ -40,6 +40,7 @@ protected:
     void mouseMoveEvent(QGraphicsSceneMouseEvent *event) override;
     void mouseReleaseEvent(QGraphicsSceneMouseEvent *event) override;
     void hoverMoveEvent(QGraphicsSceneHoverEvent *event) override;
+    void hoverLeaveEvent(QGraphicsSceneHoverEvent *event) override;
 
 private:
     enum Handle {
@@ -65,6 +66,7 @@ private:
 
     Handle m_resizeHandle = NoHandle;
     bool m_moving = false;
+    bool m_hoverOnHandle = false;   // 鼠标停在角上：未选中也把手柄显出来
     QPointF m_dragStartScene;
     QPointF m_dragStartPos;
     QRectF m_startRect;

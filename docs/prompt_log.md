@@ -266,3 +266,17 @@ README 和答辩稿，不能含糊过去。
 18. **上一次跑的自测进程占着 exe** —— 紧接着重新编译就是
     `ld.exe: cannot open output file: Permission denied`。报错不像"文件被占用"，
     别往链接配置上找。
+19. **"框能拖但拉不动角"** —— 交互功能都写好了（`ItemIsSelectable`、四角手柄、
+    `applyMove`/`applyResize`），手画的框也没问题，可自动打框生成的框就是改不了
+    大小。两个原因叠在一起：
+    - `autoBoxCurrent()` 只 `addBox()`，没 `setSelected()`。手画框那条路
+      （`finishDrawing`）是选了中的，所以只有自动打框这条分支出问题。
+    - 更隐蔽的一层：`shape()` 只在选中时才把四个手柄算进去，而四角恰好落在
+      矩形边界上 —— `QRectF` 的右/下边界是开区间，`QPainterPath::contains()`
+      在边界返回 false。于是"按在角上想拉"命中的是下面的图片，变成画新框，
+      而 `BoxItem` 全程收不到事件，看起来就是"点了没反应"。
+    修法：加完框就选中；`shape()` 始终含手柄；边界判定放宽 1px；
+    hover 到角上也画出手柄（`m_hoverOnHandle`），让"这里能拉"可见。
+    教训：**交互缺陷不能靠读代码确认**。写 `--drag-test` 用真 `QMouseEvent`
+    打给 viewport，走完 view → scene → item 整条分发链，打印前后坐标，
+    才看得出"未选中拉右下角，框一点没变"。

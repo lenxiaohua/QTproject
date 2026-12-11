@@ -10,6 +10,9 @@
 #include "AppConfig.h"
 #include "AppContext.h"
 #include "AutoBoxer.h"
+#include "BoxItem.h"
+#include "CanvasScene.h"
+#include "CanvasView.h"
 #include "MainWindow.h"
 #include "OrtDetector.h"
 
@@ -21,7 +24,9 @@
 #include <QFont>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QGraphicsScene>
 #include <QImage>
+#include <QMouseEvent>
 #include <cstdio>
 #include <cstdlib>
 #include <QTimer>
@@ -124,6 +129,11 @@ int main(int argc, char *argv[])
         QStringLiteral("autobox-ui"),
         QStringLiteral("自动打框界面自测：打开目录、点一次「自动打框」、截图后退出"));
     parser.addOption(autoBoxUiOption);
+
+    QCommandLineOption dragTestOption(
+        QStringLiteral("drag-test"),
+        QStringLiteral("框交互自测：给当前首图放一个框，模拟鼠标拖动与拉角，打印前后坐标后退出"));
+    parser.addOption(dragTestOption);
 
     parser.process(app);
 
@@ -282,6 +292,106 @@ int main(int argc, char *argv[])
             });
         });
         once->start(900);
+    }
+
+    // ---- 框交互自测：拖动 / 拉角到底能不能用 ----
+    // "能编过 ≠ 点得动" 在这个项目里出过太多次。这里用真的 QMouseEvent 打给
+    // viewport，走完 QGraphicsView → QGraphicsScene → BoxItem 整条分发链，
+    // 打印拖前拖后的坐标。故意不贴边放框，否则 clamp 会把位移吃掉、看不出效果。
+    if (parser.isSet(dragTestOption)) {
+        auto *once = new QTimer(&window);
+        QObject::connect(once, &QTimer::timeout, [&window, once]() {
+            once->stop();
+            window.switchToTab(2);
+
+            auto *view = window.findChild<CanvasView *>();
+            auto *scene = view ? qobject_cast<CanvasScene *>(view->scene()) : nullptr;
+            if (!view || !scene || scene->imageSize().isEmpty()) {
+                qCritical().noquote() << QStringLiteral("[框交互自测] 画布没准备好");
+                std::fflush(nullptr);
+                std::exit(6);
+            }
+            view->setFocus();
+            view->viewport()->setFocus();
+
+            const QSize img = scene->imageSize();
+            const QRectF probe(img.width() * 0.25, img.height() * 0.25,
+                               img.width() * 0.30, img.height() * 0.30);
+            scene->clearBoxes();
+            BoxItem *box = scene->addBox(probe, QStringLiteral("fresh"), 0);
+            scene->clearSelection();
+
+            auto toViewport = [view](const QPointF &scenePos) {
+                return view->viewport()->mapFrom(view, view->mapFromScene(scenePos));
+            };
+            auto sendMouse = [view](QEvent::Type type, const QPoint &pos,
+                                    Qt::MouseButton button, Qt::MouseButtons buttons) {
+                QMouseEvent ev(type, QPointF(pos),
+                               QPointF(view->viewport()->mapToGlobal(pos)),
+                               button, buttons, Qt::NoModifier);
+                QApplication::sendEvent(view->viewport(), &ev);
+            };
+            auto drag = [&](const QPoint &from, const QPoint &to) {
+                sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+                for (int i = 1; i <= 4; ++i) {
+                    const QPoint mid(from.x() + (to.x() - from.x()) * i / 4,
+                                     from.y() + (to.y() - from.y()) * i / 4);
+                    sendMouse(QEvent::MouseMove, mid, Qt::NoButton, Qt::LeftButton);
+                }
+                sendMouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+            };
+            auto report = [box](const char *what, const QRectF &r) {
+                qInfo().noquote()
+                    << QStringLiteral("[框交互自测] %1 rect=%2,%3 %4x%5")
+                           .arg(QLatin1String(what))
+                           .arg(r.x(), 0, 'f', 1).arg(r.y(), 0, 'f', 1)
+                           .arg(r.width(), 0, 'f', 1).arg(r.height(), 0, 'f', 1);
+                Q_UNUSED(box)
+            };
+
+            const QRectF before = box->boxRect();
+            report("起始", before);
+
+            // 1) 拖框内部：应该整体平移
+            const QPoint center = toViewport(before.center());
+            drag(center, center + QPoint(40, 30));
+            report("拖内部后", box->boxRect());
+
+            // 2) 未选中时拉右下角
+            box->setBoxRect(before);
+            scene->clearSelection();
+            const QPoint corner = toViewport(box->boxRect().bottomRight());
+            drag(corner, corner + QPoint(-40, -40));
+            report("未选中拉右下角后", box->boxRect());
+
+            // 3) 选中后拉右下角
+            box->setBoxRect(before);
+            scene->selectBox(box);
+            const QPoint corner2 = toViewport(box->boxRect().bottomRight());
+            drag(corner2, corner2 + QPoint(-40, -40));
+            report("选中拉右下角后", box->boxRect());
+
+            // 4) 自动打框生成之后，框必须已经是选中态 —— 有手柄才改得动
+            scene->clearBoxes();
+            QMetaObject::invokeMethod(&window, "autoBoxCurrent", Qt::DirectConnection);
+            const QVector<BoxItem *> created = scene->boxItems();
+            qInfo().noquote()
+                << QStringLiteral("[框交互自测] 自动打框后 框数=%1 选中=%2")
+                       .arg(created.size())
+                       .arg(created.isEmpty()
+                                ? QStringLiteral("无框")
+                                : (created.first()->isSelected() ? QStringLiteral("是")
+                                                                 : QStringLiteral("否")));
+
+            window.grab().toImage().save(
+                QDir(AppConfig::projectRoot())
+                    .absoluteFilePath(QStringLiteral("work/_drag.png")),
+                "PNG");
+
+            std::fflush(nullptr);
+            std::exit(0);
+        });
+        once->start(1200);
     }
 
     if (parser.isSet(smokeOption)) {
