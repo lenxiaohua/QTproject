@@ -61,6 +61,7 @@ set(APP_SOURCES
     ui/JsonProcessJob.cpp    ui/JsonProcessJob.h
     ui/CanvasView.cpp        ui/CanvasView.h
     ui/CanvasScene.cpp       ui/CanvasScene.h
+    ui/AutoBoxer.cpp         ui/AutoBoxer.h
     ui/BoxItem.cpp           ui/BoxItem.h
     ui/ClassPanel.cpp        ui/ClassPanel.h
     ui/AnnotationBox.h

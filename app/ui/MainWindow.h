@@ -66,6 +66,7 @@ private slots:
     void exportAll();
     void deleteSelected();
     void clearCurrent();
+    void autoBoxCurrent();
     void addClass();
     void deleteClass();
     void applyClassToSelected();
@@ -166,6 +167,7 @@ private:
     QAction *m_exportAction = nullptr;
     QAction *m_deleteAction = nullptr;
     QAction *m_clearAction = nullptr;
+    QAction *m_autoBoxAction = nullptr;
     QAction *m_fitAction = nullptr;
     QAction *m_zoomInAction = nullptr;
     QAction *m_zoomOutAction = nullptr;

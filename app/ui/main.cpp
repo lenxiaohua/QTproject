@@ -9,6 +9,7 @@
 
 #include "AppConfig.h"
 #include "AppContext.h"
+#include "AutoBoxer.h"
 #include "MainWindow.h"
 #include "OrtDetector.h"
 
@@ -21,6 +22,8 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QImage>
+#include <cstdio>
+#include <cstdlib>
 #include <QTimer>
 
 // 显式登记一款中文字体。
@@ -111,12 +114,54 @@ int main(int argc, char *argv[])
         QStringLiteral("file"));
     parser.addOption(modelOption);
 
+    QCommandLineOption autoBoxTestOption(
+        QStringLiteral("autobox-test"),
+        QStringLiteral("自动打框自测：对一张图跑前景分割，打印像素框与面积占比后退出"),
+        QStringLiteral("image"));
+    parser.addOption(autoBoxTestOption);
+
+    QCommandLineOption autoBoxUiOption(
+        QStringLiteral("autobox-ui"),
+        QStringLiteral("自动打框界面自测：打开目录、点一次「自动打框」、截图后退出"));
+    parser.addOption(autoBoxUiOption);
+
     parser.process(app);
 
     // 用 setOverride 而不是 setValue：--db 是一次性参数，写回 config.ini 的话
     // 下次不带宽参数启动就会去打开那个（可能早就删掉的）临时库
     if (parser.isSet(dbOption))
         AppConfig::setOverride(QStringLiteral("paths/database"), parser.value(dbOption));
+
+    // ---- 自动打框自测：把 C++ 前景分割的结果打出来，方便和 tools/auto_box.py 对照 ----
+    if (parser.isSet(autoBoxTestOption)) {
+        const QString imagePath = parser.value(autoBoxTestOption);
+        const QImage image(imagePath);
+        if (image.isNull()) {
+            qCritical().noquote() << QStringLiteral("[打框自测] 读不了图片：") << imagePath;
+            return 3;
+        }
+        const QRectF box = AutoBoxer::detect(image);
+        if (box.isEmpty()) {
+            qInfo().noquote() << QStringLiteral("[打框自测] %1：没找到内容区域").arg(imagePath);
+            return 4;
+        }
+        const qreal area = box.width() * box.height()
+                           / (static_cast<qreal>(image.width()) * image.height());
+        qInfo().noquote()
+            << QStringLiteral("[打框自测] %1\n  图片 %2x%3\n  "
+                              "像素框 x=%4 y=%5 w=%6 h=%7\n  "
+                              "YOLO 归一化 xc=%8 yc=%9 bw=%10 bh=%11  面积占比=%12")
+                   .arg(imagePath)
+                   .arg(image.width()).arg(image.height())
+                   .arg(box.x(), 0, 'f', 1).arg(box.y(), 0, 'f', 1)
+                   .arg(box.width(), 0, 'f', 1).arg(box.height(), 0, 'f', 1)
+                   .arg(box.center().x() / image.width(), 0, 'f', 6)
+                   .arg(box.center().y() / image.height(), 0, 'f', 6)
+                   .arg(box.width() / image.width(), 0, 'f', 6)
+                   .arg(box.height() / image.height(), 0, 'f', 6)
+                   .arg(area, 0, 'f', 4);
+        return 0;
+    }
 
     // ---- 推理自测：不需要窗口，直接把 OrtDetector 跑起来 ----
     // 这条路径（letterbox / RGB-CHW / 输出布局 / NMS）在拿到 Qt 之前一次都没执行过，
@@ -207,6 +252,37 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(openOption))
         window.openFolderPath(parser.value(openOption));
+
+    // ---- 自动打框的界面自测：真正走一遍按钮那条路 ----
+    // 单元级别的算法验证有 --autobox-test，但"能编过 ≠ 点得动"是这个项目
+    // 反复出现的坑（选中类别、事件循环时机、画布重绘都可能让按钮变成摆设），
+    // 所以这里直接调到 private slot，再截图存档。
+    if (parser.isSet(autoBoxUiOption)) {
+        auto *once = new QTimer(&window);
+        QObject::connect(once, &QTimer::timeout, [&window, once]() {
+            once->stop();
+            window.switchToTab(2);
+            QMetaObject::invokeMethod(&window, "autoBoxCurrent", Qt::DirectConnection);
+            QTimer::singleShot(600, &window, [&window]() {
+                const QString dir = QDir(AppConfig::projectRoot())
+                                        .absoluteFilePath(QStringLiteral("app/docs"));
+                QDir().mkpath(dir);
+                const QString path = dir + QStringLiteral("/autobox_ui.png");
+                const bool ok = window.grab().toImage().save(path, "PNG");
+                qInfo().noquote() << QStringLiteral("[打框界面自测]")
+                                  << (ok ? QStringLiteral("已截图")
+                                         : QStringLiteral("截图失败"))
+                                  << path;
+                // 这里不能走 QCoreApplication::quit()：autoBoxCurrent 会把当前图
+                // 标脏，退出流程里又有别的东西在等事件循环，实测 quit() 直接不返回
+                // （进程挂住，只能 kill）。自测路径本来就只关心截图有没有出来，
+                // 直接结束进程最干脆。
+                std::fflush(nullptr);
+                std::exit(ok ? 0 : 5);
+            });
+        });
+        once->start(900);
+    }
 
     if (parser.isSet(smokeOption)) {
         // 冒烟测试：切一遍七个标签，每页存一张图，然后退出。

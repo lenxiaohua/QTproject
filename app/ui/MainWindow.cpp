@@ -2,6 +2,7 @@
 
 #include "AppConfig.h"
 #include "AppContext.h"
+#include "AutoBoxer.h"
 #include "BoxItem.h"
 #include "CanvasScene.h"
 #include "CanvasView.h"
@@ -300,6 +301,11 @@ void MainWindow::buildActions()
     m_clearAction = makeAction(tr("清空当前图的框"), QKeySequence());
     connect(m_clearAction, &QAction::triggered, this, &MainWindow::clearCurrent);
 
+    m_autoBoxAction = makeAction(tr("自动打框"), QKeySequence(QStringLiteral("A")));
+    m_autoBoxAction->setToolTip(
+        tr("按画面里的内容区域自动生成一个框（不需要模型，白底/浅色底的图最准）"));
+    connect(m_autoBoxAction, &QAction::triggered, this, &MainWindow::autoBoxCurrent);
+
     auto *group = new QActionGroup(this);
     group->setExclusive(true);
 
@@ -348,6 +354,7 @@ void MainWindow::buildActions()
     toolbar->addAction(m_selectAction);
     toolbar->addAction(m_deleteAction);
     toolbar->addAction(m_clearAction);
+    toolbar->addAction(m_autoBoxAction);
     toolbar->addSeparator();
     toolbar->addAction(m_fitAction);
     toolbar->addAction(m_zoomInAction);
@@ -372,6 +379,7 @@ void MainWindow::buildMenus()
     auto *editMenu = menuBar()->addMenu(tr("编辑(&E)"));
     editMenu->addAction(m_deleteAction);
     editMenu->addAction(m_clearAction);
+    editMenu->addAction(m_autoBoxAction);
     editMenu->addSeparator();
 
     auto *addClassAction = new QAction(tr("添加类别..."), this);
@@ -1381,6 +1389,57 @@ void MainWindow::clearCurrent()
     markCurrentDirty();
     updateCurrentItem();
     updateTitlesAndStatus();
+}
+
+void MainWindow::autoBoxCurrent()
+{
+    if (m_currentPath.isEmpty() || !m_scene) {
+        statusBar()->showMessage(tr("请先打开一张图片"), 4000);
+        return;
+    }
+
+    const QString cls = m_scene->currentClass();
+    if (cls.isEmpty()) {
+        statusBar()->showMessage(
+            tr("请先在右侧类别面板选一个类别（自动打框只管位置，类别由你决定）"), 6000);
+        return;
+    }
+
+    const QImage image(m_currentPath);
+    if (image.isNull()) {
+        QMessageBox::warning(this, tr("自动打框"),
+                             tr("读不出这张图片：\n%1").arg(m_currentPath));
+        return;
+    }
+
+    const QRectF box = AutoBoxer::detect(image);
+    if (box.isEmpty()) {
+        statusBar()->showMessage(
+            tr("自动打框：没找到明确的内容区域（整幅都是主体？），请手动画框"), 6000);
+        return;
+    }
+
+    if (m_scene->boxCount() > 0) {
+        const auto ret = QMessageBox::question(
+            this, tr("自动打框"),
+            tr("当前图已有 %1 个框，自动打框会替换掉它们。继续？")
+                .arg(m_scene->boxCount()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (ret != QMessageBox::Yes)
+            return;
+        m_scene->clearBoxes();
+    }
+
+    m_scene->addBox(box, cls, classIdForName(cls));
+    onBoxesChanged();
+
+    const qreal areaRatio = box.width() * box.height()
+                            / (static_cast<qreal>(image.width()) * image.height());
+    statusBar()->showMessage(
+        tr("自动打框：已生成 1 个 %1 框，占画面 %2%，按 Ctrl+S 保存")
+            .arg(cls)
+            .arg(QString::number(areaRatio * 100.0, 'f', 0)),
+        6000);
 }
 
 int MainWindow::classIdForName(const QString &name) const
