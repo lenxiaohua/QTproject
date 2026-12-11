@@ -74,6 +74,11 @@ build.bat clean      :: 清掉 build 与 build-dbg 两个目录
 ```
 
 换机器只改 `build.bat` 顶部的 `QT_DIR` / `MINGW_DIR` / `ORT_ROOT` 三行。
+
+启动用 `run.bat`：它把 Qt 的 `bin` 塞进 PATH 再拉起程序 —— `build\bin` 里只有 exe 和
+onnxruntime，没有 Qt 的 DLL，**直接双击 exe 会报找不到 `Qt6Widgets.dll`**。
+想双击也能跑，就 `windeployqt build\bin\FruitFreshnessDetector.exe` 把运行库摊进去。
+
 不想用脚本就手敲：
 
 ```bash
