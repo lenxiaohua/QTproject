@@ -5,6 +5,10 @@
 #include <QPainter>
 #include <QtGlobal>
 
+// MinGW 兼容垫片（_stdcall 与 SAL 注解），必须在 ORT 头之前 include，
+// 原因写在 OrtMinGWCompat.h 里。MSVC 下这个头是空的。
+#include "OrtMinGWCompat.h"
+
 #include <onnxruntime_cxx_api.h>
 
 #include <algorithm>

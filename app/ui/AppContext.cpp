@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QSqlQuery>
 
 namespace {
 
@@ -50,6 +51,30 @@ bool AppContext::openDatabase(QString *error)
                          .arg(QDir::toNativeSeparators(path), db.lastError());
         return false;
     }
+
+    // 选一个「当前数据集」，否则界面打开就是空表 —— 库里有数据却看不到，
+    // 最容易让人误判成功能坏了。优先级：上次用的 > 导入脚本写的默认值 > 库里第一个。
+    const QStringList keys = {QStringLiteral("current_dataset_id"),
+                              QStringLiteral("default_dataset_id")};
+    int picked = -1;
+    for (const QString &key : keys) {
+        const QString v = db.setting(key);
+        if (!v.isEmpty() && v.toInt() > 0) {
+            picked = v.toInt();
+            break;
+        }
+    }
+    if (picked < 0) {
+        QSqlQuery q(db.handle());
+        if (q.exec(QStringLiteral("SELECT id FROM dataset WHERE status <> 'archived' "
+                                  "ORDER BY id LIMIT 1")) &&
+            q.next()) {
+            picked = q.value(0).toInt();
+        }
+    }
+    if (picked > 0)
+        setCurrentDataset(picked);
+
     return true;
 }
 

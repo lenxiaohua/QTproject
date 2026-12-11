@@ -10,6 +10,7 @@
 #include "AppConfig.h"
 #include "AppContext.h"
 #include "MainWindow.h"
+#include "OrtDetector.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -17,7 +18,36 @@
 #include <QDebug>
 #include <QDir>
 #include <QFont>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QImage>
 #include <QTimer>
+
+// 显式登记一款中文字体。
+// 正常情况下 Windows 平台插件会自己从系统字体库挑字体，但无界面运行时
+// （QT_QPA_PLATFORM=offscreen，比如 CI 里跑 --smoke-test 截图）Qt 会退回到
+// 内置字体，中文全部变成方框 —— 截图看着像功能坏了，其实只是没字体。
+// 这里主动加载一次系统里的中文字体，有就用，没有就只告警，不影响启动。
+static QString installChineseFont()
+{
+    const QStringList candidates = {
+        QStringLiteral("C:/Windows/Fonts/msyh.ttc"),    // 微软雅黑
+        QStringLiteral("C:/Windows/Fonts/deng.ttf"),    // 等线
+        QStringLiteral("C:/Windows/Fonts/simhei.ttf"),  // 黑体
+        QStringLiteral("C:/Windows/Fonts/simsun.ttc"),  // 宋体
+    };
+    for (const QString &path : candidates) {
+        if (!QFileInfo::exists(path))
+            continue;
+        const int id = QFontDatabase::addApplicationFont(path);
+        if (id < 0)
+            continue;
+        const QStringList families = QFontDatabase::applicationFontFamilies(id);
+        if (!families.isEmpty())
+            return families.first();
+    }
+    return QString();
+}
 
 int main(int argc, char *argv[])
 {
@@ -28,10 +58,13 @@ int main(int argc, char *argv[])
 
     QApplication app(argc, argv);
 
-    // Windows 下显式指定中文字体，避免个别环境中文显示成方框
-    QFont uiFont(QStringLiteral("Microsoft YaHei"));
+    // 字体选择顺序：系统里能加载的中文字体 > 家族名 "Microsoft YaHei" > Qt 默认
+    const QString family = installChineseFont();
+    QFont uiFont(family.isEmpty() ? QStringLiteral("Microsoft YaHei") : family);
     uiFont.setPointSize(9);
     app.setFont(uiFont);
+    if (family.isEmpty())
+        qWarning().noquote() << QStringLiteral("[字体] 没找到中文字体，界面可能显示为方框");
 
     QCoreApplication::setApplicationName(QStringLiteral("FruitFreshnessDetector"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.3.0"));
@@ -59,10 +92,83 @@ int main(int argc, char *argv[])
         QStringLiteral("无界面冒烟测试：逐页截图后退出，日志写到 app/docs/smoke.log"));
     parser.addOption(smokeOption);
 
+    // 下面两个是「让 C++ 自己证明自己能用」的开关。
+    // 平时用不到，但没有它们，标注入库和 ORT 推理这两条链路就只能靠手点验证。
+    QCommandLineOption selfTestOption(
+        QStringLiteral("self-test"),
+        QStringLiteral("标注链路自测：给当前首图写 3 个框并存 txt + 入库，打印结果后退出"));
+    parser.addOption(selfTestOption);
+
+    QCommandLineOption inferTestOption(
+        QStringLiteral("infer-test"),
+        QStringLiteral("推理链路自测：用 C++ 推理器跑一张图，打印检出结果后退出"),
+        QStringLiteral("image"));
+    parser.addOption(inferTestOption);
+
+    QCommandLineOption modelOption(
+        QStringLiteral("model"),
+        QStringLiteral("--infer-test 使用的 onnx（默认 work/deploy/best.onnx）"),
+        QStringLiteral("file"));
+    parser.addOption(modelOption);
+
     parser.process(app);
 
+    // 用 setOverride 而不是 setValue：--db 是一次性参数，写回 config.ini 的话
+    // 下次不带宽参数启动就会去打开那个（可能早就删掉的）临时库
     if (parser.isSet(dbOption))
-        AppConfig::setValue(QStringLiteral("paths/database"), parser.value(dbOption));
+        AppConfig::setOverride(QStringLiteral("paths/database"), parser.value(dbOption));
+
+    // ---- 推理自测：不需要窗口，直接把 OrtDetector 跑起来 ----
+    // 这条路径（letterbox / RGB-CHW / 输出布局 / NMS）在拿到 Qt 之前一次都没执行过，
+    // 有了这个开关就能在命令行里验证，不用靠界面上点「开始推理」猜。
+    if (parser.isSet(inferTestOption)) {
+        QCoreApplication::setApplicationName(QStringLiteral("FruitFreshnessDetector"));
+
+        QString modelPath = parser.value(modelOption);
+        if (modelPath.isEmpty())
+            modelPath = QDir(AppConfig::deployDir()).absoluteFilePath(QStringLiteral("best.onnx"));
+        const QString imagePath = parser.value(inferTestOption);
+
+        QImage image(imagePath);
+        if (image.isNull()) {
+            qCritical().noquote() << QStringLiteral("[推理自测] 读不了图片：") << imagePath;
+            return 3;
+        }
+
+        OrtDetector detector;
+        QString error;
+        if (!detector.load(modelPath, 640, 4, &error)) {
+            qCritical().noquote() << QStringLiteral("[推理自测] 加载模型失败：") << error;
+            return 2;
+        }
+
+        const QVector<OrtDetection> dets = detector.detect(image, 0.25f, 0.45f, &error);
+        if (!error.isEmpty()) {
+            qCritical().noquote() << QStringLiteral("[推理自测] 推理失败：") << error;
+            return 4;
+        }
+
+        qInfo().noquote() << QStringLiteral("[推理自测] 模型：") << modelPath;
+        qInfo().noquote() << QStringLiteral("[推理自测] 图片：") << imagePath
+                          << QStringLiteral("%1x%2").arg(image.width()).arg(image.height());
+        qInfo().noquote() << QStringLiteral("[推理自测] 模型类别数：") << detector.classCount()
+                          << QStringLiteral("耗时：") << detector.lastInferenceMs()
+                          << QStringLiteral("ms 检出：") << dets.size();
+        float best = 0.0f;
+        for (const OrtDetection &d : dets) {
+            best = qMax(best, d.conf);
+            qInfo().noquote() << QStringLiteral("  class=%1 conf=%2 box=(%3,%4 %5x%6)")
+                                     .arg(d.classId)
+                                     .arg(double(d.conf), 0, 'f', 4)
+                                     .arg(d.box.x(), 0, 'f', 1)
+                                     .arg(d.box.y(), 0, 'f', 1)
+                                     .arg(d.box.width(), 0, 'f', 1)
+                                     .arg(d.box.height(), 0, 'f', 1);
+        }
+        qInfo().noquote() << QStringLiteral("[推理自测] 最高置信度：")
+                          << QString::number(double(best), 'f', 4);
+        return 0;
+    }
 
     // 数据库打不开不是致命错误：标注/推理只走文件也能用，只是统计页没有数据。
     QString dbError;
@@ -77,37 +183,72 @@ int main(int argc, char *argv[])
     MainWindow window;
     window.show();
 
-    bool opened = true;
-    if (parser.isSet(openOption))
-        opened = window.openFolderPath(parser.value(openOption));
+    // 恢复上次会话放在 show() 之后、事件循环开始时执行：
+    // 画布自适应窗口需要真实的视口尺寸，构造函数里做会算出错误缩放。
+    // 已经用 --open 指定了目录时 restoreLastSession() 会自动跳过（m_imagesDir 非空）
+    QTimer::singleShot(0, &window, [&window]() { window.restoreLastSession(); });
 
-    if (parser.isSet(smokeOption)) {
-        const QString docsDir = QDir(AppConfig::projectRoot()).absoluteFilePath(
-            QStringLiteral("app/docs"));
-        QDir().mkpath(docsDir);
-
-        auto shot = [&window, docsDir](const QString &name) {
-            window.grab().save(QDir(docsDir).absoluteFilePath(name));
-        };
-
-        QTimer::singleShot(900, &window, [&window, &shot, &opened]() {
-            shot(QStringLiteral("ui_home.png"));
-            window.switchToDashboardTab();
-            Q_UNUSED(opened)
-        });
-        QTimer::singleShot(1400, &window, [&window, &shot]() {
-            shot(QStringLiteral("ui_dashboard.png"));
-            window.switchToStatsTab();
-        });
-        QTimer::singleShot(1900, &window, [&window, &shot]() {
-            shot(QStringLiteral("ui_stats.png"));
-            if (window.inferPage())
-                window.switchToInferTab();
-        });
-        QTimer::singleShot(2400, &window, [&window, &shot]() {
-            shot(QStringLiteral("ui_infer.png"));
+    if (parser.isSet(selfTestOption)) {
+        // 等恢复会话把图打开、类别就位后再自测，所以排到恢复之后
+        QTimer::singleShot(50, &window, [&window]() {
+            QString report;
+            QString error;
+            if (!window.runSelfTest(&report, &error)) {
+                qCritical().noquote() << QStringLiteral("[标注自测] 失败：") << error;
+                QCoreApplication::exit(5);
+                return;
+            }
+            qInfo().noquote() << QStringLiteral("[标注自测] 通过");
+            for (const QString &line : report.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                qInfo().noquote() << QStringLiteral("  ") + line;
             QCoreApplication::quit();
         });
+    }
+
+    if (parser.isSet(openOption))
+        window.openFolderPath(parser.value(openOption));
+
+    if (parser.isSet(smokeOption)) {
+        // 冒烟测试：切一遍七个标签，每页存一张图，然后退出。
+        //
+        // 两个刻意写法：
+        //  1. 截图目录每次触发时现算，不捕获 QString 跨事件循环 —— 早期版本捕获了
+        //     docsDir，结果字符串在事件循环里被覆盖成野指针数据，一张都存不下来。
+        //  2. 文件名用 const char* 常量数组，同样是为了不持有 QString。
+        static const char *kPages[] = {"ui_1_home.png",     "ui_2_dataset.png",
+                                       "ui_3_annotate.png", "ui_4_train.png",
+                                       "ui_5_quantize.png", "ui_6_infer.png",
+                                       "ui_7_results.png"};
+
+        auto shot = [&window](const char *name) {
+            const QString dir = QDir(AppConfig::projectRoot())
+                                    .absoluteFilePath(QStringLiteral("app/docs"));
+            QDir().mkpath(dir);
+            const QString path = dir + QLatin1Char('/') + QLatin1String(name);
+            const QImage img = window.grab().toImage();
+            if (!img.save(path, "PNG"))
+                qWarning().noquote() << QStringLiteral("[冒烟测试] 截图失败:") << path;
+            else
+                qInfo().noquote() << QStringLiteral("[冒烟测试] 已保存") << path;
+        };
+
+        // tabIndex 是 main() 栈上的局部变量，事件循环期间一直有效
+        int tabIndex = 0;
+        const int totalPages = int(sizeof(kPages) / sizeof(kPages[0]));
+        // 注意：必须挂到 window 上（或堆上），写成栈上的 QTimer 会在 if 块结束时
+        // 就被析构 —— 事件循环里没有定时器，既不截图也永远不退出，表现为程序卡死。
+        auto *timer = new QTimer(&window);
+        QObject::connect(timer, &QTimer::timeout, [&]() {
+            if (tabIndex >= totalPages) {
+                timer->stop();
+                QCoreApplication::quit();
+                return;
+            }
+            window.switchToTab(tabIndex);
+            shot(kPages[tabIndex]);
+            ++tabIndex;
+        });
+        timer->start(600);
     }
 
     return app.exec();

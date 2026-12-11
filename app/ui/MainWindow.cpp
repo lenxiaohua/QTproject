@@ -5,6 +5,7 @@
 #include "BoxItem.h"
 #include "CanvasScene.h"
 #include "CanvasView.h"
+#include "CatalogRepo.h"
 #include "ClassPanel.h"
 #include "DashboardPage.h"
 #include "DatasetPage.h"
@@ -114,6 +115,28 @@ MainWindow::MainWindow(QWidget *parent)
         if (!saved.isEmpty())
             AppContext::setCurrentDataset(saved.toInt());
     }
+
+    // 首屏刷新：首页是第 0 个标签，构造完成时它已经是当前页，
+    // currentChanged 不会触发，不主动刷一次的话打开就是空表。
+    onTabChanged(m_tabs ? m_tabs->currentIndex() : 0);
+}
+
+void MainWindow::restoreLastSession()
+{
+    // 把当前数据集的图片目录装回来，否则标注页是空的（未标注 0 / 已标注 0），
+    // 用户得自己去菜单点「打开图片目录」，明明库里有几千张图。
+    //
+    // 必须等窗口 show() 之后再调：画布自适应窗口靠的是视口尺寸，
+    // 在构造函数里开图时视口还没排版，fitInView 会按错误尺寸算，
+    // 结果就是画布一片空白、图片被推到视野外。
+    if (!AppContext::isDbOpen() || !m_imagesDir.isEmpty())
+        return;
+    const int datasetId = AppContext::currentDatasetId();
+    if (datasetId <= 0)
+        return;
+    const auto ds = CatalogRepo::datasetById(datasetId);
+    if (ds && !ds->rootPath.isEmpty() && QFileInfo(ds->rootPath).isDir())
+        openFolderPath(ds->rootPath);
 }
 
 MainWindow::~MainWindow() = default;
@@ -520,16 +543,38 @@ bool MainWindow::openFolderPath(const QString &path)
 bool MainWindow::loadClasses(QString *error)
 {
     m_classes.clear();
-    if (m_classesFile.isEmpty())
+    const QStringList fromFile = readClassesFile(m_classesFile, error);
+    if (!fromFile.isEmpty()) {
+        m_classes = fromFile;
         return true;
+    }
+    if (error && !error->isEmpty())
+        return false;
 
-    QFile file(m_classesFile);
+    // classes.txt 不存在时不要就此空着 —— 库里 dataset_class 已经是类别的权威源，
+    // 直接拿它补上。否则用户明明在数据集页配好了 fresh/rotten，标注页却提示
+    // 「未找到 classes.txt，请先在右侧添加类别」，等于让他再手工录一遍。
+    if (AppContext::isDbOpen() && AppContext::currentDatasetId() > 0) {
+        for (const DatasetClass &c : AppContext::currentClasses())
+            m_classes.append(c.name);
+    }
+    return true;
+}
+
+// classes.txt 的解析（一行一个类名，按行序即 class_id）
+QStringList MainWindow::readClassesFile(const QString &path, QString *error)
+{
+    QStringList out;
+    if (path.isEmpty())
+        return out;
+
+    QFile file(path);
     if (!file.exists())
-        return true;
+        return out;
     if (!file.open(QIODevice::ReadOnly)) {
         if (error)
             *error = tr("无法读取 classes.txt：\n%1").arg(file.errorString());
-        return false;
+        return out;
     }
 
     QString text = QString::fromUtf8(file.readAll());
@@ -541,9 +586,9 @@ bool MainWindow::loadClasses(QString *error)
     for (const QString &line : lines) {
         const QString name = line.trimmed();
         if (!name.isEmpty())
-            m_classes.append(name);
+            out.append(name);
     }
-    return true;
+    return out;
 }
 
 bool MainWindow::loadProject(const QString &imagesDir, const QString &labelsDir,
@@ -1541,6 +1586,13 @@ void MainWindow::switchToStatsTab()
 {
     if (m_tabs && m_resultsPage)
         m_tabs->setCurrentWidget(m_resultsPage);
+}
+
+void MainWindow::switchToTab(int index)
+{
+    if (!m_tabs || index < 0 || index >= m_tabs->count())
+        return;
+    m_tabs->setCurrentIndex(index);
 }
 
 void MainWindow::onTabChanged(int index)

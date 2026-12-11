@@ -130,7 +130,15 @@ void QuantizePage::buildUi()
     m_table = new QTableWidget(this);
     m_table->setColumnCount(3);
     m_table->setHorizontalHeaderLabels({tr("指标"), tr("FP32"), tr("INT8")});
-    m_table->horizontalHeader()->setStretchLastSection(true);
+    // 三列固定比例：指标列按内容宽，FP32/INT8 各占一半剩余宽度。
+    // 只设 setStretchLastSection(true) 会让中间列吃掉全部剩余空间，
+    // 表头变成「指标 | FP32 ......... | INT8」这种中间空一大片的怪样子。
+    // 指标列给固定宽度：表格初始是空的，ResizeToContents 会算出一个几像素的列，
+    // 表头「指标」直接被切成两半
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
+    m_table->setColumnWidth(0, 150);
+    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     m_table->verticalHeader()->setVisible(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setMaximumHeight(180);

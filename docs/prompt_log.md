@@ -117,7 +117,50 @@ model.add_callback("on_train_epoch_end", on_epoch_end)   # 稳定接口
 `v_labeler_workload` 的工时统计会被灌水。改成由客户端指定，并补了三条断言：
 伪标注计入 `labeled_images` 但不计入 `reviewed_images`、非法 `class_id` 要 400 而不是 500。
 
-## 7. 四条可复用的 prompt 模板
+## 7. 真正编译的那一刻：静态检查过了不等于能跑
+
+上一轮交出去时写的是「本机没有 Qt，C++ 未编译验证」。用户一句
+**「本机有QT啊在E://Qt」** 把这条免责声明作废了 —— Qt 6.12.0 mingw_64 一直在，
+连 CMake / Ninja / GCC 13.1 都齐全，只有 ONNX Runtime 缺（机器上只有别家软件带的 dll）。
+
+**教训很直接**：先说"没有环境"之前，应该把各个盘符都找一遍，而不是只看 C:/ 和 D:/。
+
+### 编译期只暴露了两个错
+
+1. `Db::transaction(...)` 是普通成员函数，调用点却当成静态函数写 —— 改成
+   `Db::instance().transaction(...)`。
+2. `onnxruntime_c_api.h` 在 `_WIN32` 下把 `ORT_API_CALL` 定义成 `_stdcall`，
+   又直接用 `_Frees_ptr_opt_` 这类 SAL 注解，而这两个都是 MSVC 专有的。GCC 下
+   会刷出几百条 `expected ')' before '*' token`。补一个
+   `app/infer/OrtMinGWCompat.h`：把 `_stdcall` 映射成 `__stdcall`、SAL 注解留空
+   （x64 上 stdcall 就是默认调用约定，两者等价）。
+
+### 跑起来之后暴露的八个错
+
+静态检查一个都发现不了，全是"能编过但行为不对"：
+
+| 现象 | 真因 |
+|---|---|
+| 7 张截图一张都存不下来，`QImageWriter` 报 Broken filename | 截图目录的 QString 被捕获进闭包跨事件循环使用，内容被覆盖成野指针数据。改成每次重新算 |
+| 程序启动即卡死 | `QTimer timer;` 写在 `if` 块里，块结束就析构，事件循环里没有定时器 → 既不截图也不退出 |
+| 中文全是方框 | offscreen 平台下 Qt 找不到字体（Qt 6 起不再自带字体）。启动时 `addApplicationFont` 加载系统 `msyh.ttc` |
+| 首页卡片全是「–」 | ① `DatasetPage` 只填表格不选中行，右侧类别列表永远是空的；② 首页是第 0 个标签，`currentChanged` 不触发，从不刷新；③ 数据集键名三个地方不一致（`current_dataset_id` / `default_dataset_id`） |
+| 标注页画布空白，图片缩成一个点 | 打开目录时标注页还在后台，`fitInView` 拿到的是错误视口尺寸。改成"视口不可用就记一笔，等 show/resize 再补一次 fit" |
+| 类别列表空、提示"未找到 classes.txt" | 库里 `dataset_class` 已经是权威源，却没做回退 |
+| 统计页类别列全显示 rotten | `classId == 0 ? fresh : rotten` 的硬编码二分类，模型类别数不是 2 时全算进 rotten |
+| 量化页表头「指标」被切成两半 | 空表格用 `ResizeToContents` 算出几像素宽。改固定宽度 |
+| 跑一次 `--db work/ui_test.db` 后正常启动打开空库 | `--db` 直接 `setValue()` 写回了 `config.ini`。改成运行时覆盖，不落盘 |
+
+**共同点**：没有一条是算法错，全是"没真正跑过"才会有的错。编译 + 截图 + 自测开关
+三件事做完，这个项目才算从"看起来完成"变成"确实能跑"。
+
+### 顺带加的三个自证开关
+
+`--smoke-test` / `--self-test` / `--infer-test`。前两个截图和写库，
+第三个直接调用 C++ 推理器打一张图。有了它们，"我验证过了"这句话才有依据 ——
+而且下次改代码，一条命令就能回归。
+
+## 8. 四条可复用的 prompt 模板
 
 1. **分析类**：`先分析 X，不要写代码；判断 Y 需要存哪些数据 / 有哪些边界情况`
 2. **补漏类**：直接点名维度。`比如 A、B、C、D 这几类` 比"再完善一下"有效十倍。
@@ -125,7 +168,7 @@ model.add_callback("on_train_epoch_end", on_epoch_end)   # 稳定接口
    它换来的是一份诚实的"未编译验证"清单，而不是虚假的完成度。
 4. **搬运类**：`搬 X，但要先说明哪些能复用、哪些必须重写，以及为什么`。
 
-## 8. 踩过的坑（按代价排序）
+## 9. 踩过的坑（按代价排序）
 
 1. **本机没有 Qt 就以为不能验证** —— 其实 SQL、列名、声明实现、JSON 协议键名
    都能查。放弃验证比验证不了更糟。
@@ -143,3 +186,11 @@ model.add_callback("on_train_epoch_end", on_epoch_end)   # 稳定接口
    要主动捕获 `HTTPError` 并把响应体当结果返回，否则"非法输入被拒绝"这类断言永远是绿的。
 9. **视图口径要写下来** —— `labeled_images` 含 `pseudo`、`reviewed_images` 只含
    `reviewed`，这个区别不写进文档，下一个人就会以为是 bug 并"修"掉它。
+10. **把"没有环境"当成结论** —— Qt 就在 E:/Qt，只是没往那儿看。先找齐再下结论。
+11. **GUI 子系统的进程没有 stdout** —— `qDebug` 写着"有输出"，其实全进了
+    `OutputDebugString`。调试要 `-DAPP_CONSOLE=ON` 换成控制台子系统，
+    或者设 `QT_ASSUME_STDERR_HAS_CONSOLE=1`。
+12. **`QTimer` 写成栈对象放在 `if` 块里** —— 块一结束就析构，事件循环里空空如也。
+    挂到 parent 上，或者干脆提升作用域。
+13. **命令行参数直接写 `QSettings`** —— `--db` 一次调试，配置文件被永久改掉。
+    临时参数就该只在内存里。

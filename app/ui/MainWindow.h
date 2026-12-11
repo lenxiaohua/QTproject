@@ -49,6 +49,10 @@ public:
     void switchToInferTab();
     void switchToDashboardTab();
     void switchToStatsTab();
+    /// 按序号切页（0=首页 … 6=结果统计），冒烟测试逐页截图用
+    void switchToTab(int index);
+    /// 把当前数据集的图片目录装回来。必须在 show() 之后调用（画布要用视口尺寸）
+    void restoreLastSession();
 
     /// 重新打开当前数据集目录（数据集页切换后调用，让标注页跟着换）
     bool reloadProject();
@@ -108,6 +112,8 @@ private:
     bool writeClassesFile(QString *error);
 
     bool loadClasses(QString *error);
+    /// 解析 classes.txt（一行一类）。文件不存在返回空表，不报错。
+    static QStringList readClassesFile(const QString &path, QString *error);
     bool maybeSaveCurrent();
     bool maybeSaveClasses();
     bool saveCurrentInternal(QString *error);

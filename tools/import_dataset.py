@@ -350,6 +350,11 @@ def main(argv: list[str] | None = None) -> int:
         conn.execute(
             "UPDATE dataset SET image_count=?, labeled_count=?, updated_at=datetime('now','localtime')"
             " WHERE id=?", (total, labeled, dataset_id))
+        # current_dataset_id 是 Qt 端 AppContext::setCurrentDataset() 写的键，
+        # default_dataset_id 是 schema 里的键。两个都写，界面无论先读哪个都能开箱有数据。
+        conn.execute(
+            "INSERT OR REPLACE INTO app_setting (key, value, updated_at)"
+            " VALUES ('current_dataset_id', ?, datetime('now','localtime'))", (str(dataset_id),))
         conn.execute(
             "INSERT OR REPLACE INTO app_setting (key, value, updated_at)"
             " VALUES ('default_dataset_id', ?, datetime('now','localtime'))", (str(dataset_id),))

@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QSettings>
 #include <QStringList>
 
@@ -121,8 +122,32 @@ QString AppConfig::resolvePath(const QString &path)
     return QDir::cleanPath(projectRootCached() + QLatin1Char('/') + p);
 }
 
+// 运行时覆盖：命令行参数（--db）只影响本次进程，
+// 绝不能写回 config.ini —— 早期版本直接 setValue() 写盘，跑一次
+// `--smoke-test --db work/ui_test.db` 就把配置文件里的数据库路径永久改成了测试库，
+// 下次正常启动打开的是一个空库，界面上全是「还没有数据集」。
+static QHash<QString, QString> &runtimeOverrides()
+{
+    static QHash<QString, QString> overrides;
+    return overrides;
+}
+
+void AppConfig::setOverride(const QString &key, const QString &value)
+{
+    runtimeOverrides().insert(key, value);
+}
+
+void AppConfig::clearOverride(const QString &key)
+{
+    runtimeOverrides().remove(key);
+}
+
 QString AppConfig::value(const QString &key, const QString &fallback)
 {
+    const auto &overrides = runtimeOverrides();
+    const auto it = overrides.constFind(key);
+    if (it != overrides.constEnd())
+        return it.value();
     QSettings s = settings();
     return s.value(key, fallback).toString();
 }

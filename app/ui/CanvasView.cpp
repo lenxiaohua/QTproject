@@ -4,7 +4,9 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QWheelEvent>
 #include <QtMath>
 
@@ -43,6 +45,24 @@ void CanvasView::fitToWindow()
         return;
     fitInView(r, Qt::KeepAspectRatio);
     emitZoom();
+
+    // 视口还不可用时（页面在后台标签里、窗口还没 show），fitInView 拿到的是
+    // 错误的视口尺寸，会把图片缩成一个点。记下这件事，等真正可见或尺寸变化时再补。
+    m_fitPending = !isVisible() || viewport()->width() < 50 || viewport()->height() < 50;
+}
+
+void CanvasView::showEvent(QShowEvent *event)
+{
+    QGraphicsView::showEvent(event);
+    if (m_fitPending)
+        fitToWindow();
+}
+
+void CanvasView::resizeEvent(QResizeEvent *event)
+{
+    QGraphicsView::resizeEvent(event);
+    if (m_fitPending)
+        fitToWindow();
 }
 
 void CanvasView::zoomIn()

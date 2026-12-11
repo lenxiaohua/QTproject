@@ -7,7 +7,7 @@
 ## 一条链路
 
 ```
-数据集(6008 张) → Qt 标注工具 → 切分 data.yaml → YOLO11 训练 → INT8 量化
+数据集(6004 张) → Qt 标注工具 → 切分 data.yaml → YOLO11 训练 → INT8 量化
                               → C++ ONNX Runtime 推理 → 结果入库 → 统计可视化
 ```
 
@@ -43,9 +43,18 @@ work/                   运行产物（数据、模型、数据库），不入�
 
 ## 快速开始
 
-1. 装 Qt 6.5+（含 Qt Charts / Qt SQL 模块）与 ONNX Runtime（CPU 版即可）
-2. 改 `app/config.ini` 里的 `[python] interpreter`
-3. 先给数据库灌数据，否则首页五张卡片全是 0：
+**本机已验证过的组合**（2026-12，Windows 10 x64）：
+
+| 组件 | 版本 / 位置 |
+|---|---|
+| Qt | 6.12.0 mingw_64（含 Widgets / Sql / Charts）`E:/Qt/6.12.0/mingw_64` |
+| 编译器 | GCC 13.1.0（Qt 自带 `E:/Qt/Tools/mingw1310_64`） |
+| CMake / Ninja | 3.30.5 / `E:/Qt/Tools` |
+| ONNX Runtime | 1.20.1 CPU 版，解压到 `E:/ort`（`include/` + `lib/onnxruntime.dll/.lib`） |
+| SQLite | Qt 自带 `sqldrivers/qsqlite.dll`，无需另装 |
+
+1. 装 Qt（含 Qt Charts / Qt SQL 模块）与 ONNX Runtime
+2. 给数据库灌数据，否则首页五张卡片全是 0：
 
 ```bash
 # 从 dataset_for_labeling/manifest.csv 登记数据集，纯 stdlib，6004 张约 0.7s
@@ -53,20 +62,52 @@ python tools/import_dataset.py
 # 只统计不写库：加 --dry-run；想按 4 类建库：加 --class-by group
 ```
 
-4. 构建：
+3. 构建：
 
 ```bash
-cmake -S app -B build -DCMAKE_PREFIX_PATH=E:/Qt/6.8.0/mingw_64 -DONNXRUNTIME_ROOT=E:/ort
+cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_PREFIX_PATH=E:/Qt/6.12.0/mingw_64 \
+      -DONNXRUNTIME_ROOT=E:/ort
 cmake --build build -j 8
 ./build/bin/FruitFreshnessDetector.exe
 ```
 
-5. 想先看界面不点鼠标：
+调试时加 `-DAPP_CONSOLE=ON`：换成控制台子系统，`qDebug` 才能打到终端
+（GUI 子系统进程没有 stdout，启动失败时窗口一闪而过什么都看不到）。
+
+## 命令行开关
+
+界面之外留了几个自证开关，答辩和排错时比手点快：
+
+| 开关 | 作用 |
+|---|---|
+| `--smoke-test` | 逐页切 7 个标签截图到 `app/docs/ui_*.png` 后退出（页面截图就是这么来的） |
+| `--self-test` | 给首图写 3 个框，同时落 txt 和数据库，打印路径与框数后退出 |
+| `--infer-test <图片>` | 用 C++ 推理器跑一张图，打印类别/置信度/框/耗时后退出 |
+| `--model <onnx>` | 配合 `--infer-test` 指定权重 |
+| `--db <文件>` | 临时换库。**只影响本次进程**，不写回 `config.ini` |
+| `--open <目录>` | 启动时直接打开图片目录 |
+
+无界面环境下截图要加 `QT_QPA_PLATFORM=offscreen`，并让 Qt 把日志写到 stderr：
 
 ```bash
-./build/bin/FruitFreshnessDetector.exe --smoke-test
-# 截图写到 app/docs/ui_home.png 等
+QT_QPA_PLATFORM=offscreen QT_ASSUME_STDERR_HAS_CONSOLE=1 \
+  ./build/bin/FruitFreshnessDetector.exe --smoke-test
 ```
+
+## 界面
+
+| 首页 | 标注 |
+|---|---|
+| ![首页](app/docs/ui_1_home.png) | ![标注](app/docs/ui_3_annotate.png) |
+
+| 数据集 | 量化 |
+|---|---|
+| ![数据集](app/docs/ui_2_dataset.png) | ![量化](app/docs/ui_5_quantize.png) |
+
+| 训练 | 推理 | 结果统计 |
+|---|---|---|
+| ![训练](app/docs/ui_4_train.png) | ![推理](app/docs/ui_6_infer.png) | ![统计](app/docs/ui_7_results.png) |
 
 ## 数据流的两条约定
 
@@ -84,11 +125,30 @@ cmake --build build -j 8
 
 ## 已知限制
 
-- 本机没有 Qt 与 ORT，**C++ 未编译验证**。已做静态检查（头文件、括号、声明实现一致、
-  SQL 列名、Python 语法、JSON 协议键名），见 `tools/check_app.py`。
-- 视频分析、三维数据、音频、大模型 API 属于可选加分项，未实现。
-- 训练/量化需要本机装 `ultralytics` + `torch`，脚本会自动检测并给出安装提示。
-- **`work/deploy/*.onnx` 不是本项目训练出来的权重**。`tools/check_onnx.py` 实测输出
-  张量是 `(1, 84, 8400)` —— 84 = 4 框 + **80 类 COCO**，`quant_report.json` 里
-  `names` 为空、`data_yaml` 为 null、量化校准只用了 8 张图；INT8 版本所有分数为 0，
-  一张目标都检不出来。要跑通推理页，必须先在 6004 张图上训练出 2 类 `best.pt` 再导出。
+- **训练 / 量化在本机跑不了**：`ultralytics` 与 `torch` 都没装，`onnx` 也没装。
+  `tools/train_yolo.py`、`tools/export_quantize.py` 会先检测依赖再给出安装提示。
+- **`work/deploy/*.onnx` 不是本项目训练出来的权重**，不要拿它演示「新鲜度」。
+  两条独立路径（`tools/check_onnx.py` 走 Python onnxruntime，`--infer-test` 走 C++）
+  测出同一结论：输出张量 `(1, 84, 8400)`，84 = 4 框 + **80 类 COCO**；
+  `quant_report.json` 里 `names` 为空、`data_yaml` 为 null、量化校准只用了 8 张图。
+  FP32 能检出 COCO 的 apple（`class=47`，conf≈0.80），但 **INT8 版本在四类样本上
+  全部 0 检出**——这份 INT8 权重是坏的。要跑通推理页，必须先在 6004 张图上训练
+  出 2 类 `best.pt` 再导出、再量化。
+  > 界面不会替它编造类别名：模型类别数与数据集不一致时，类别列显示 `class 47`
+  > 而不是硬套 fresh/rotten，统计页也按真实类名分组。
+- **数据库目前 0 条标注**。`image` 表有 6004 行，`bbox` 是空的——这是真实状态，
+  首页的 0.0% 不是 bug。填标注要么用标注页手工标，要么等训练出模型后跑自动打标。
+- 视频分析、三维数据、音频、大模型 API 属于可选加分项，未实现
+  （`detection_result` 已留 `track_id` / `frame_index` 两个字段）。
+
+## 已经验证过什么
+
+| 验证项 | 手段 | 结果 |
+|---|---|---|
+| 能否编译链接 | GCC 13.1 + Qt 6.12 + ORT 1.20.1，Release/Debug 两套 | 通过，产物 1.4 MB |
+| 界面能否建起来 | `--smoke-test` 逐页截图 7 张 | 通过，截图见上 |
+| 标注 → txt → 数据库 | `--self-test` 写 3 个框后查库 | txt 3 行、`bbox` 3 行、视图联动正确 |
+| C++ ORT 推理 | `--infer-test` 跑真实图片 | 通过，28~66 ms/张，框位置正确 |
+| C/S 服务端 | `python tools/api_server.py --selftest` | 10 条断言全过 |
+| 数据库结构 | `python tools/check_schema.py` | 建表/视图/约束全过 |
+| 静态一致性 | `python tools/check_app.py` | 33 个 C++ 文件 + 工具脚本 + schema，无问题 |

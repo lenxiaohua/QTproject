@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QMap>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -21,6 +22,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QtCharts/QPieSeries>
+#include <QtCharts/QPieSlice>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -186,25 +188,55 @@ void ResultsPage::loadCurrentTask()
 
     const QVector<DetectionResult> rows = InferRepo::results(taskId, 20000);
 
+    // 类别名以库里存的 class_name 为准。
+    // 早期版本按「classId == 0 就是 fresh，其余都是 rotten」硬分，
+    // 只要模型类别数不是 2（比如拿 COCO 权重试跑），一堆无关类别会被算进 rotten，
+    // 卡片和饼图全是假的。现在按名字前缀归类，认不出来的单列一类。
+    auto classLabel = [](const DetectionResult &r) {
+        if (!r.className.isEmpty())
+            return r.className;
+        return QStringLiteral("class %1").arg(r.classId);
+    };
+
     int fresh = 0;
     int rotten = 0;
+    QMap<QString, int> perClass;
     for (const DetectionResult &r : rows) {
-        if (r.classId == 0)
+        const QString label = classLabel(r);
+        ++perClass[label];
+        if (label.startsWith(QStringLiteral("fresh"), Qt::CaseInsensitive))
             ++fresh;
-        else
+        else if (label.startsWith(QStringLiteral("rotten"), Qt::CaseInsensitive))
             ++rotten;
     }
     m_fresh->setText(QString::number(fresh));
     m_rotten->setText(QString::number(rotten));
 
-    // ---- 饼图 ----
+    // ---- 饼图：按真实类别画，不做二分类假设 ----
     m_pieChart->removeAllSeries();
     auto *pie = new QPieSeries();
-    if (fresh + rotten > 0) {
-        auto *f = pie->append(QStringLiteral("fresh (%1)").arg(fresh), fresh);
-        f->setColor(QColor(0x1e, 0x84, 0x49));
-        auto *r = pie->append(QStringLiteral("rotten (%1)").arg(rotten), rotten);
-        r->setColor(QColor(0xc0, 0x39, 0x2b));
+    // fresh/rotten 用语义色，其他类别（比如拿 COCO 权重试跑时的 apple/banana）
+    // 依次从调色板取色，避免所有扇区一个颜色分不清
+    static const QColor kPalette[] = {
+        QColor(0x37, 0x8a, 0xdd), QColor(0xc0, 0x8a, 0x2e), QColor(0x6a, 0x4c, 0xc4),
+        QColor(0x1f, 0x9e, 0xa8), QColor(0xb5, 0x4a, 0x8c), QColor(0x66, 0x7a, 0x88),
+    };
+    int paletteIndex = 0;
+    for (auto it = perClass.cbegin(); it != perClass.cend(); ++it) {
+        auto *slice = pie->append(QStringLiteral("%1 (%2)").arg(it.key()).arg(it.value()),
+                                  it.value());
+        if (it.key().startsWith(QStringLiteral("fresh"), Qt::CaseInsensitive)) {
+            slice->setColor(QColor(0x1e, 0x84, 0x49));
+        } else if (it.key().startsWith(QStringLiteral("rotten"), Qt::CaseInsensitive)) {
+            slice->setColor(QColor(0xc0, 0x39, 0x2b));
+        } else {
+            slice->setColor(kPalette[paletteIndex % 6]);
+            ++paletteIndex;
+        }
+        // 标签默认是不显示的，不开这个开关饼图就只剩一堆没有名字的色块
+        slice->setLabelVisible(true);
+        slice->setLabelPosition(QPieSlice::LabelOutside);
+        slice->setLabel(QStringLiteral("%1 (%2)").arg(it.key()).arg(it.value()));
     }
     m_pieChart->addSeries(pie);
 
@@ -251,8 +283,7 @@ void ResultsPage::loadCurrentTask()
     for (int i = 0; i < shown; ++i) {
         const DetectionResult &r = rows.at(i);
         m_table->setItem(i, 0, new QTableWidgetItem(QFileInfo(r.imagePath).fileName()));
-        m_table->setItem(i, 1, new QTableWidgetItem(
-            r.classId == 0 ? QStringLiteral("fresh") : QStringLiteral("rotten")));
+        m_table->setItem(i, 1, new QTableWidgetItem(classLabel(r)));
         m_table->setItem(i, 2, new QTableWidgetItem(QString::number(r.conf, 'f', 3)));
         m_table->setItem(i, 3, new QTableWidgetItem(
             QStringLiteral("%1, %2").arg(r.x1, 0, 'f', 1).arg(r.y1, 0, 'f', 1)));
@@ -291,8 +322,11 @@ void ResultsPage::exportCsv()
 #endif
     ts << "image,class,conf,x1,y1,x2,y2\n";
     for (const DetectionResult &r : InferRepo::results(taskId, 20000)) {
+        const QString label = r.className.isEmpty()
+                                  ? QStringLiteral("class %1").arg(r.classId)
+                                  : r.className;
         ts << '"' << QFileInfo(r.imagePath).fileName() << '"' << ','
-           << (r.classId == 0 ? "fresh" : "rotten") << ','
+           << label << ','
            << QString::number(r.conf, 'f', 4) << ','
            << QString::number(r.x1, 'f', 1) << ',' << QString::number(r.y1, 'f', 1) << ','
            << QString::number(r.x2, 'f', 1) << ',' << QString::number(r.y2, 'f', 1) << '\n';

@@ -30,6 +30,8 @@ signals:
     void mouseScenePos(const QPointF &pos);
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -42,6 +44,7 @@ private:
     void stopPan();
     void emitZoom();
 
+    bool m_fitPending = false;   ///< 上次 fit 时视口不可用，等可见/尺寸变了再补一次
     bool m_panning = false;
     bool m_spacePressed = false;
     bool m_drawCursorEnabled = true;

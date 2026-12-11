@@ -39,6 +39,10 @@ public:
     static QString dataDir();          // work/data（切分后的 images/labels/data.yaml）
 
     static QString value(const QString &key, const QString &fallback = QString());
+
+    /// 只在本次进程内覆盖某个配置项（命令行参数用），不写回 config.ini
+    static void setOverride(const QString &key, const QString &value);
+    static void clearOverride(const QString &key);
     static void setValue(const QString &key, const QString &value);
 
     static int intValue(const QString &key, int fallback);

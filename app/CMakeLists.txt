@@ -76,7 +76,12 @@ set(APP_SOURCES
     db/db.qrc
 )
 
-if(WIN32)
+# 默认按 GUI 子系统构建（双击不弹黑框）。调试时用 -DAPP_CONSOLE=ON 换成控制台
+# 子系统，这样 qDebug / qWarning 才能打到终端 —— GUI 子系统的进程没有 stdout，
+# 启动失败时窗口一闪而过，什么都看不到。
+option(APP_CONSOLE "以控制台子系统构建，便于看到 qDebug 输出（调试用）" OFF)
+
+if(WIN32 AND NOT APP_CONSOLE)
     add_executable(FruitFreshnessDetector WIN32 ${APP_SOURCES})
 else()
     add_executable(FruitFreshnessDetector ${APP_SOURCES})
@@ -104,8 +109,13 @@ target_compile_definitions(FruitFreshnessDetector PRIVATE
 if(MSVC)
     target_compile_options(FruitFreshnessDetector PRIVATE /utf-8 /W3)
 else()
+    # 不要加 -fexec-charset=UTF-8：它会让 GCC 在处理 Qt 的 u"" 字面量
+    # （QStringLiteral 在 Qt6 展开成 u"..."）时把数据写坏，表现为中文变乱码、
+    # QString 长度对但内容是垃圾、QString::toUtf8() 出空字节。
+    # MinGW 的窄字符串默认就是 UTF-8，Qt6 也一律按 UTF-8 解释 const char*，
+    # 所以只需要声明源文件是 UTF-8 就够了。
     target_compile_options(FruitFreshnessDetector PRIVATE
-        -finput-charset=UTF-8 -fexec-charset=UTF-8 -Wall -Wextra)
+        -finput-charset=UTF-8 -Wall -Wextra)
 endif()
 
 set_target_properties(FruitFreshnessDetector PROPERTIES WIN32_EXECUTABLE TRUE)

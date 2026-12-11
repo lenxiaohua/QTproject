@@ -172,6 +172,23 @@ void DatasetPage::refresh()
     }
     m_table->resizeColumnsToContents();
 
+    // 选中行决定右侧类别列表，而 refresh 只是把数据填进表格、并不会自动选中。
+    // 不补这一步，列表永远是空的（selectedDatasetId() 返回 -1，loadClasses 直接返回）。
+    // 优先选「当前数据集」，找不到就选第一行。
+    if (list.isEmpty()) {
+        m_table->clearSelection();
+    } else if (m_table->selectionModel()->selectedRows().isEmpty()) {
+        int row = 0;
+        const int current = AppContext::currentDatasetId();
+        for (int i = 0; i < list.size(); ++i) {
+            if (list.at(i).id == current) {
+                row = i;
+                break;
+            }
+        }
+        m_table->selectRow(row);
+    }
+
     m_status->setText(tr("共 %1 个数据集；当前数据集 #%2")
                           .arg(list.size())
                           .arg(AppContext::currentDatasetId()));
@@ -328,41 +345,48 @@ void DatasetPage::importImages()
     int dup = 0;
     int cancelled = 0;
 
-    Db::transaction([&]() {
-        for (int i = 0; i < files.size(); ++i) {
-            if ((i % 50) == 0) {
-                progress.setValue(i);
-                QApplication::processEvents();
-                if (progress.wasCanceled()) {
-                    cancelled = 1;
-                    break;
+    // 分块提交：6000 张塞进一个事务，进度条每 50 张 processEvents() 一次，
+    // 而 processEvents 会把重入事件放进来（用户又点了一次「导入」就嵌套事务了），
+    // 而且整段写锁一直不放。改成每 200 张一个事务：取消能及时生效，锁也只占很短。
+    const int kChunk = 200;
+    for (int base = 0; base < files.size() && cancelled == 0; base += kChunk) {
+        const int end = qMin(base + kChunk, static_cast<int>(files.size()));
+        const bool ok = Db::instance().transaction([&]() {
+            for (int i = base; i < end; ++i) {
+                const QString path = files.at(i);
+                const QFileInfo info(path);
+
+                Image img;
+                img.datasetId = id;
+                img.importBatchId = batchId;
+                img.uploaderId = AppContext::currentUserId();
+                img.fileName = info.fileName();
+                img.filePath = QDir(root).relativeFilePath(path);
+                img.fileSize = info.size();
+
+                QImageReader reader(path);
+                const QSize size = reader.size();
+                if (size.isValid()) {
+                    img.width = size.width();
+                    img.height = size.height();
                 }
+                const int newId = ImageRepo::insert(img);
+                if (newId > 0)
+                    ++imported;
+                else
+                    ++dup;
             }
-            const QString path = files.at(i);
-            const QFileInfo info(path);
-
-            Image img;
-            img.datasetId = id;
-            img.importBatchId = batchId;
-            img.uploaderId = AppContext::currentUserId();
-            img.fileName = info.fileName();
-            img.filePath = QDir(root).relativeFilePath(path);
-            img.fileSize = info.size();
-
-            QImageReader reader(path);
-            const QSize size = reader.size();
-            if (size.isValid()) {
-                img.width = size.width();
-                img.height = size.height();
-            }
-            const int newId = ImageRepo::insert(img);
-            if (newId > 0)
-                ++imported;
-            else
-                ++dup;
+            return true;
+        });
+        if (!ok) {
+            appendLog(tr("导入事务失败：%1").arg(Db::instance().lastError()));
+            break;
         }
-        return true;
-    });
+        progress.setValue(end);
+        QApplication::processEvents();
+        if (progress.wasCanceled())
+            cancelled = 1;
+    }
 
     progress.setValue(files.size());
     if (batchId > 0)

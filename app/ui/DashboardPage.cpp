@@ -264,7 +264,11 @@ void DashboardPage::loadClassChart()
     series->attachAxis(axisX);
 
     auto *axisY = new QValueAxis();
-    axisY->setRange(0, maxValue > 0 ? maxValue * 1.15 : 1.0);
+    // 下界给 5：柱状图数值是「框数」，全是 0 时如果按 0~1 画，
+    // 整数标签会渲染成「0 0 1 1 1」这种重复刻度，看着像 bug。
+    const double top = maxValue > 0 ? maxValue * 1.15 : 5.0;
+    axisY->setRange(0, qMax(5.0, top));
+    axisY->setTickCount(6);
     axisY->setLabelFormat(QStringLiteral("%.0f"));
     m_classChart->addAxis(axisY, Qt::AlignLeft);
     series->attachAxis(axisY);

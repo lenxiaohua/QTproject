@@ -70,6 +70,27 @@ SQLite 的写锁是文件级的。两个客户端同时点"保存标注"，第�
 ```bash
 python tools/api_server.py --db work/qtproject.db --port 8765
 python tools/api_server.py --selftest        # 自测：建临时库 → 跑一遍接口 → 退出
+
+### 已验证的构建命令（本机实测）
+
+```bash
+cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_PREFIX_PATH=E:/Qt/6.12.0/mingw_64 \
+      -DONNXRUNTIME_ROOT=E:/ort
+cmake --build build -j 8
+```
+
+产物 `build/bin/FruitFreshnessDetector.exe`（约 1.4 MB）+ `onnxruntime.dll`
+（构建脚本自动从 `ONNXRUNTIME_ROOT/lib` 拷到 exe 旁边）。
+
+部署前用下面三条自查，任何一条失败都别急着打包：
+
+```bash
+./build/bin/FruitFreshnessDetector.exe --smoke-test   # 7 张截图，界面能建起来
+./build/bin/FruitFreshnessDetector.exe --self-test    # 标注写 txt + 入库
+./build/bin/FruitFreshnessDetector.exe --infer-test dataset_for_labeling/apple_fresh_0001.png
+```
+
 ```
 
 自测覆盖 health / datasets / images / 写框 / 读框 / 进度 / 伪标注口径 / 非法类别拒绝
