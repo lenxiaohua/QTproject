@@ -190,3 +190,8 @@ QVariant Db::nullIfNegative(double v)
 {
     return v < 0.0 ? QVariant() : QVariant(v);
 }
+
+QVariant Db::textOrEmpty(const QString& s)
+{
+    return QVariant(s.isNull() ? QStringLiteral("") : s);
+}

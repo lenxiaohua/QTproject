@@ -107,6 +107,27 @@ tools\env.bat python tools\check_schema.py      :: 只跑一条命令
 工作目录在 `H:` 之外（比如本项目在 `G:`）时，`conda activate` 需要先 `conda init`；
 `env.bat` 直接改 PATH，不依赖 conda 的 hook，任何盘符都能用。
 
+### 先手标 100 张种子
+
+数据集本身**一张标注都没有**，全标 6004 张不现实，所以走这条路：
+人工标 100 张 → 训种子模型 → `auto_label.py` 批量伪标签 → 人工只复核低置信度那批。
+
+```bash
+python tools/pick_seed.py       # 分层挑图到 work/seed：硬链接，几乎不占硬盘
+# apple_fresh 28 / apple_rotten 28 / okra_fresh 24 / okra_rotten 20
+# okra_rotten 全库只有 338 张，故意多给 —— 按比例抽只剩 6 张，稀有一类直接学不会
+```
+
+然后打开程序 → **文件 → 打开图片目录 → `work/seed`**，左侧「未标注(100)」逐张画框：
+
+- 类别面板里先点中 `fresh` 或 `rotten`，新画的框就用这个类；
+- 一张图里有几个果子就画几个框，框住**果实轮廓**、不要把背景框进来；
+- `Ctrl+S` 保存（同时写 txt 和 `bbox` 表），再点「下一张」；
+- 100 张按每张 15 秒算，约 25 分钟。
+
+种子目录会被自动登记成一条数据集（`root_path` 指过去），所以标注页顶部的
+「已标注 / 未标注」和首页进度条都能看到真实进度。
+
 > `build.bat` 里必须保持纯 ASCII。cmd.exe 按系统 ANSI 码页（中文 Windows 是 GBK）
 > 解析批处理，写成 UTF-8 中文注释会把后面的命令切碎，报一堆
 > `'_DIR' 不是内部或外部命令`。

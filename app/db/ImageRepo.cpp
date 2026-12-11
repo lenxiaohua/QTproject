@@ -82,10 +82,10 @@ bool logOp(int userId, const QString& action, const QString& table, int targetId
         "INSERT INTO operation_log (user_id, action, target_table, target_id, detail_json) "
         "VALUES (?, ?, ?, ?, ?)"));
     q.addBindValue(userId < 0 ? QVariant() : QVariant(userId));
-    q.addBindValue(action);
-    q.addBindValue(table);
+    q.addBindValue(Db::textOrEmpty(action));
+    q.addBindValue(Db::textOrEmpty(table));
     q.addBindValue(targetId);
-    q.addBindValue(detailJson);
+    q.addBindValue(Db::textOrEmpty(detailJson));
     return q.exec();
 }
 
@@ -105,15 +105,15 @@ int ImageRepo::insert(Image& img)
     q.addBindValue(img.datasetId);
     q.addBindValue(img.importBatchId < 0 ? QVariant() : QVariant(img.importBatchId));
     q.addBindValue(img.uploaderId < 0 ? QVariant() : QVariant(img.uploaderId));
-    q.addBindValue(img.filePath);
-    q.addBindValue(img.fileName);
+    q.addBindValue(Db::textOrEmpty(img.filePath));
+    q.addBindValue(Db::textOrEmpty(img.fileName));
     q.addBindValue(img.width);
     q.addBindValue(img.height);
     q.addBindValue(img.fileSize);
-    q.addBindValue(img.sha256);
-    q.addBindValue(img.split);
-    q.addBindValue(img.labelSource);
-    q.addBindValue(img.labelStatus);
+    q.addBindValue(Db::textOrEmpty(img.sha256));
+    q.addBindValue(Db::textOrEmpty(img.split));
+    q.addBindValue(Db::textOrEmpty(img.labelSource));
+    q.addBindValue(Db::textOrEmpty(img.labelStatus));
     q.addBindValue(img.boxCount);
     if (!q.exec()) {
         Db::instance().setError(q.lastError().text());
@@ -132,8 +132,8 @@ bool ImageRepo::updateMeta(const Image& img)
     q.addBindValue(img.width);
     q.addBindValue(img.height);
     q.addBindValue(img.fileSize);
-    q.addBindValue(img.sha256);
-    q.addBindValue(img.split);
+    q.addBindValue(Db::textOrEmpty(img.sha256));
+    q.addBindValue(Db::textOrEmpty(img.split));
     q.addBindValue(Db::nowIso());
     q.addBindValue(img.id);
     if (!q.exec()) {

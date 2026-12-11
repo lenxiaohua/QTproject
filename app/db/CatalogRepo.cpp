@@ -136,13 +136,13 @@ int CatalogRepo::insertDataset(Dataset& d)
     q.prepare(QStringLiteral(
         "INSERT INTO dataset (name, description, root_path, data_yaml_path, nc, "
         "split_config, status, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
-    q.addBindValue(d.name);
-    q.addBindValue(d.description);
-    q.addBindValue(d.rootPath);
-    q.addBindValue(d.dataYamlPath);
+    q.addBindValue(Db::textOrEmpty(d.name));
+    q.addBindValue(Db::textOrEmpty(d.description));
+    q.addBindValue(Db::textOrEmpty(d.rootPath));
+    q.addBindValue(Db::textOrEmpty(d.dataYamlPath));
     q.addBindValue(d.nc);
-    q.addBindValue(d.splitConfig);
-    q.addBindValue(d.status);
+    q.addBindValue(Db::textOrEmpty(d.splitConfig));
+    q.addBindValue(Db::textOrEmpty(d.status));
     q.addBindValue(d.ownerId < 0 ? QVariant() : QVariant(d.ownerId));
     if (!q.exec()) {
         Db::instance().setError(q.lastError().text());
@@ -158,12 +158,12 @@ bool CatalogRepo::updateDataset(const Dataset& d)
     q.prepare(QStringLiteral(
         "UPDATE dataset SET name = ?, description = ?, root_path = ?, nc = ?, "
         "split_config = ?, status = ?, owner_id = ?, updated_at = ? WHERE id = ?"));
-    q.addBindValue(d.name);
-    q.addBindValue(d.description);
-    q.addBindValue(d.rootPath);
+    q.addBindValue(Db::textOrEmpty(d.name));
+    q.addBindValue(Db::textOrEmpty(d.description));
+    q.addBindValue(Db::textOrEmpty(d.rootPath));
     q.addBindValue(d.nc);
-    q.addBindValue(d.splitConfig);
-    q.addBindValue(d.status);
+    q.addBindValue(Db::textOrEmpty(d.splitConfig));
+    q.addBindValue(Db::textOrEmpty(d.status));
     q.addBindValue(d.ownerId < 0 ? QVariant() : QVariant(d.ownerId));
     q.addBindValue(Db::nowIso());
     q.addBindValue(d.id);
@@ -274,9 +274,9 @@ int CatalogRepo::addClass(DatasetClass& c)
         "VALUES (?, ?, ?, ?, ?)"));
     q.addBindValue(c.datasetId);
     q.addBindValue(c.classId);
-    q.addBindValue(c.name);
-    q.addBindValue(c.color);
-    q.addBindValue(c.description);
+    q.addBindValue(Db::textOrEmpty(c.name));
+    q.addBindValue(Db::textOrEmpty(c.color));
+    q.addBindValue(Db::textOrEmpty(c.description));
     if (!q.exec()) {
         Db::instance().setError(q.lastError().text());
         return -1;
@@ -293,9 +293,9 @@ bool CatalogRepo::updateClass(int rowId, const QString& name, const QString& col
     QSqlQuery q(Db::instance().handle());
     q.prepare(QStringLiteral(
         "UPDATE dataset_class SET name = ?, color = ?, description = ? WHERE id = ?"));
-    q.addBindValue(name);
-    q.addBindValue(color);
-    q.addBindValue(description);
+    q.addBindValue(Db::textOrEmpty(name));
+    q.addBindValue(Db::textOrEmpty(color));
+    q.addBindValue(Db::textOrEmpty(description));
     q.addBindValue(rowId);
     if (!q.exec()) {
         Db::instance().setError(q.lastError().text());
@@ -427,8 +427,8 @@ int CatalogRepo::beginImport(ImportBatch& b)
         "scanned_count) VALUES (?, ?, ?, ?, 'running', ?)"));
     q.addBindValue(b.datasetId);
     q.addBindValue(b.uploaderId < 0 ? QVariant() : QVariant(b.uploaderId));
-    q.addBindValue(b.sourceDir);
-    q.addBindValue(b.mode);
+    q.addBindValue(Db::textOrEmpty(b.sourceDir));
+    q.addBindValue(Db::textOrEmpty(b.mode));
     q.addBindValue(b.scannedCount);
     if (!q.exec()) {
         Db::instance().setError(q.lastError().text());
@@ -449,7 +449,7 @@ bool CatalogRepo::finishImport(int batchId, int importedCount, int dupCount,
     q.addBindValue(dupCount);
     q.addBindValue(success ? QStringLiteral("done") : QStringLiteral("failed"));
     q.addBindValue(Db::nowIso());
-    q.addBindValue(note);
+    q.addBindValue(Db::textOrEmpty(note));
     q.addBindValue(batchId);
     if (!q.exec()) {
         Db::instance().setError(q.lastError().text());

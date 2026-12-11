@@ -8,6 +8,7 @@ work/models/
 work/data/
 work/pseudo/
 work/labels/
+work/seed/
 work/seed_yolo/
 work/deploy/
 work/ppt_text.txt

@@ -51,6 +51,12 @@ public:
     static QVariant nullIfNegative(int v);
     static QVariant nullIfNegative(double v);
 
+    // 反过来：把 null QString 转成空串。
+    // SQLite 的 NOT NULL 列遇到**显式 NULL** 会直接报 constraint failed，
+    // 列的 DEFAULT '' 只在 INSERT 里整列不出现时才生效。QString 默认构造是 null，
+    // 直接 addBindValue 就变成了 SQL NULL —— 所有 NOT NULL 文本列都该包这一层。
+    static QVariant textOrEmpty(const QString& s);
+
 private:
     Db() = default;
     Q_DISABLE_COPY(Db)
