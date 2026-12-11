@@ -72,7 +72,10 @@ python tools/api_server.py --db work/qtproject.db --port 8765
 python tools/api_server.py --selftest        # 自测：建临时库 → 跑一遍接口 → 退出
 ```
 
-自测覆盖 health / datasets / images / 写框 / 读框 / 进度六个点，全部通过才算服务端可用。
+自测覆盖 health / datasets / images / 写框 / 读框 / 进度 / 伪标注口径 / 非法类别拒绝
+八个点（共 10 条断言），全部通过才算服务端可用。
+其中「伪标注口径」专门验证：`source=auto` 的框计入 `labeled_images`（可训练），
+但不计入 `reviewed_images`（人工复核），否则标记者工作量统计会被自动流程灌水。
 
 ### 接口
 
@@ -123,7 +126,8 @@ connect(reply, &QNetworkReply::finished, this, [this, reply]() {
 
 - [ ] `python tools/check_app.py` 无问题
 - [ ] `python tools/check_schema.py` 表/视图/约束全过
-- [ ] `python tools/api_server.py --selftest` 六个接口全 OK
+- [ ] `python tools/api_server.py --selftest` 10 条断言全 OK
+- [ ] `python tools/import_dataset.py` 已灌数据（`v_dataset_progress.total_images` 不为 0）
 - [ ] `deploy_windows.bat` 退出码 0
 - [ ] 双击 exe，首页有数字（不是"数据库未打开"）
 - [ ] 推理页选 `models/best_int8.onnx`，跑 1 张图，结果统计页出现任务

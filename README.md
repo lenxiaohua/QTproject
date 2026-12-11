@@ -45,7 +45,15 @@ work/                   运行产物（数据、模型、数据库），不入�
 
 1. 装 Qt 6.5+（含 Qt Charts / Qt SQL 模块）与 ONNX Runtime（CPU 版即可）
 2. 改 `app/config.ini` 里的 `[python] interpreter`
-3. 构建：
+3. 先给数据库灌数据，否则首页五张卡片全是 0：
+
+```bash
+# 从 dataset_for_labeling/manifest.csv 登记数据集，纯 stdlib，6004 张约 0.7s
+python tools/import_dataset.py
+# 只统计不写库：加 --dry-run；想按 4 类建库：加 --class-by group
+```
+
+4. 构建：
 
 ```bash
 cmake -S app -B build -DCMAKE_PREFIX_PATH=E:/Qt/6.8.0/mingw_64 -DONNXRUNTIME_ROOT=E:/ort
@@ -53,7 +61,7 @@ cmake --build build -j 8
 ./build/bin/FruitFreshnessDetector.exe
 ```
 
-4. 想先看界面不点鼠标：
+5. 想先看界面不点鼠标：
 
 ```bash
 ./build/bin/FruitFreshnessDetector.exe --smoke-test
@@ -70,7 +78,7 @@ cmake --build build -j 8
 ## 和 `food_freshness`（上一版）的关系
 
 上一版用的是 VegQual 数据集（自带 14 类 YOLO 框），推理走 Python 子进程，没有数据库。
-这一版换成学校给的 18 类**无标注**数据（去重后 6008 张、2 类），因此多出三件事：
+这一版换成学校给的**无标注**数据（去重后 6004 张，原始 4 个类别目录归并为 fresh/rotten 两类），因此多出三件事：
 必须自己做标注工具、必须加数据库、推理必须落到 C++。
 画布交互、进程管理这些经过验证的代码是从上一版搬过来的，但数据、类别、权重都不能复用。
 
@@ -80,3 +88,7 @@ cmake --build build -j 8
   SQL 列名、Python 语法、JSON 协议键名），见 `tools/check_app.py`。
 - 视频分析、三维数据、音频、大模型 API 属于可选加分项，未实现。
 - 训练/量化需要本机装 `ultralytics` + `torch`，脚本会自动检测并给出安装提示。
+- **`work/deploy/*.onnx` 不是本项目训练出来的权重**。`tools/check_onnx.py` 实测输出
+  张量是 `(1, 84, 8400)` —— 84 = 4 框 + **80 类 COCO**，`quant_report.json` 里
+  `names` 为空、`data_yaml` 为 null、量化校准只用了 8 张图；INT8 版本所有分数为 0，
+  一张目标都检不出来。要跑通推理页，必须先在 6004 张图上训练出 2 类 `best.pt` 再导出。

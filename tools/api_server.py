@@ -34,6 +34,7 @@ import json
 import sqlite3
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -180,6 +181,21 @@ class Handler(BaseHTTPRequestHandler):
             user_id = int(payload.get("user_id", -1))
             boxes = payload.get("boxes", [])
 
+            # 标注框来源与复核状态由客户端指定，服务端不替它决定：
+            #   自动打标客户端传 source=auto / label_status=pseudo
+            #   人工复核后传 source=manual / label_status=reviewed（缺省值）
+            # 之前这两个值被写死成 manual/reviewed，等于把伪标注当人工结果，
+            # 标记者工作量统计和「待复核」队列会全部失真。
+            box_source = str(payload.get("source", "manual")).lower()
+            if box_source not in ("manual", "auto"):
+                box_source = "manual"
+            label_status = str(payload.get("label_status", "reviewed")).lower()
+            if label_status not in ("pending", "pseudo", "reviewed", "skipped"):
+                label_status = "reviewed"
+            is_verified = 1 if label_status == "reviewed" else 0
+            # 只有复核通过才记 labeler（写谁标的）；伪标注记的是自动流程，不占人工工时
+            labeler = user_id if (user_id > 0 and box_source == "manual") else None
+
             with DB_LOCK, connect() as con:
                 row = con.execute("SELECT dataset_id FROM image WHERE id = ?",
                                   (image_id,)).fetchone()
@@ -188,20 +204,34 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 dataset_id = row["dataset_id"]
 
+                # 先做类别校验：复合外键也会拦，但报错是 "FOREIGN KEY constraint failed"，
+                # 客户端看不出是哪一类不合法
+                known = {r["class_id"] for r in con.execute(
+                    "SELECT class_id FROM dataset_class WHERE dataset_id = ?", (dataset_id,))}
+                for b in boxes:
+                    if int(b["class_id"]) not in known:
+                        self._send({"ok": False,
+                                    "error": f"class_id {b['class_id']} 不属于数据集 {dataset_id}"}, 400)
+                        return
+
                 con.execute("DELETE FROM bbox WHERE image_id = ?", (image_id,))
                 for b in boxes:
                     con.execute(
                         "INSERT INTO bbox (image_id, dataset_id, class_id, x_center, y_center, "
                         "w, h, conf, source, is_verified, created_by) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 1, ?)",
-                        (image_id, dataset_id, int(b["class_id"]), float(b["x"]),
-                         float(b["y"]), float(b["w"]), float(b["h"]),
-                         user_id if user_id > 0 else None))
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (image_id, dataset_id, int(b["class_id"]),
+                         # 同时接受 x/y 与 schema 里的 x_center/y_center 两种写法
+                         float(b.get("x_center", b.get("x"))),
+                         float(b.get("y_center", b.get("y"))),
+                         float(b["w"]), float(b["h"]),
+                         None if b.get("conf") is None else float(b["conf"]),
+                         box_source, is_verified, labeler))
                 con.execute(
-                    "UPDATE image SET box_count = ?, label_status = 'reviewed', "
-                    "label_source = 'manual', labeler_id = ?, "
+                    "UPDATE image SET box_count = ?, label_status = ?, label_source = ?, "
+                    "labeler_id = COALESCE(?, labeler_id), "
                     "labeled_at = strftime('%Y-%m-%dT%H:%M:%S','now','localtime') WHERE id = ?",
-                    (len(boxes), user_id if user_id > 0 else None, image_id))
+                    (len(boxes), label_status, box_source, labeler, image_id))
                 con.commit()
 
             self._send({"ok": True, "image_id": image_id, "boxes": len(boxes)})
@@ -247,8 +277,13 @@ def selftest() -> int:
             data = json.dumps(payload).encode()
             req = urllib.request.Request(base + path, data=data,
                                          headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                # 4xx 是预期内的（比如类别不合法），照样把响应体当结果返回，
+                # 否则自测只能测成功路径
+                return json.loads(exc.read().decode("utf-8"))
 
         health = get("/api/health")
         datasets = get("/api/datasets")
@@ -258,6 +293,14 @@ def selftest() -> int:
                                                 "w": 0.2, "h": 0.2}]})
         boxes = get("/api/images/1/boxes")
         progress = get("/api/datasets/1/progress")
+        # 伪标注：计入「可训练」的 labeled_images，但绝不能计入人工复核口径 reviewed_images
+        pseudo = post("/api/images/1/boxes",
+                      {"user_id": 1, "source": "auto", "label_status": "pseudo",
+                       "boxes": [{"class_id": 1, "x_center": 0.4, "y_center": 0.4,
+                                  "w": 0.3, "h": 0.3, "conf": 0.87}]})
+        after_pseudo = get("/api/datasets/1/progress").get("progress", {})
+        bad_class = post("/api/images/1/boxes",
+                         {"boxes": [{"class_id": 9, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1}]})
 
         checks = [
             ("health", health.get("ok") is True),
@@ -266,6 +309,10 @@ def selftest() -> int:
             ("post", posted.get("ok") is True and posted.get("boxes") == 1),
             ("boxes", len(boxes.get("boxes", [])) == 1),
             ("progress", progress.get("progress", {}).get("labeled_images") == 1),
+            ("pseudo-ok", pseudo.get("ok") is True),
+            ("pseudo-in-labeled", after_pseudo.get("labeled_images") == 1),
+            ("pseudo-not-reviewed", after_pseudo.get("reviewed_images") == 0),
+            ("bad-class-rejected", bad_class.get("ok") is False),
         ]
         for name, ok in checks:
             print(f"  {name}: {'OK' if ok else 'FAIL'}")
