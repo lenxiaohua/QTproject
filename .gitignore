@@ -64,3 +64,6 @@ _acl-reports/
 
 # 截图与冒烟日志保留（答辩要用），不忽略
 !app/docs/*.png
+
+# 标注体检生成的预览图
+/work/*_preview.png
