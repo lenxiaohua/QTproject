@@ -1065,9 +1065,19 @@ void MainWindow::rebuildLists()
         m_annotatedList->clear();
 
         for (const ImageRecord &record : m_images) {
-            const QString suffix = record.boxCount > 0
-                                       ? QStringLiteral("  [%1]").arg(record.boxCount)
-                                       : QString();
+            // 列表里带上框数和类别：类别是"粘着保留"的，光看文件名看不出这张
+            // 到底标成了 fresh 还是 rotten，一眼能扫出来才不会整批判错。
+            const QVector<AnnotationBox> boxes = m_boxes.value(record.imagePath);
+            QStringList classNames;
+            for (const AnnotationBox &box : boxes) {
+                if (!box.className.isEmpty() && !classNames.contains(box.className))
+                    classNames.append(box.className);
+            }
+            QString suffix = record.boxCount > 0
+                                 ? QStringLiteral("  [%1]").arg(record.boxCount)
+                                 : QString();
+            if (!classNames.isEmpty())
+                suffix += QLatin1Char(' ') + classNames.join(QLatin1Char('+'));
             const QString dirty = m_dirty.contains(record.imagePath)
                                       ? QStringLiteral(" *")
                                       : QString();
