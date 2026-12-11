@@ -52,6 +52,9 @@ work/                   运行产物（数据、模型、数据库），不入�
 | CMake / Ninja | 3.30.5 / `E:/Qt/Tools` |
 | ONNX Runtime | 1.20.1 CPU 版，解压到 `E:/ort`（`include/` + `lib/onnxruntime.dll/.lib`） |
 | SQLite | Qt 自带 `sqldrivers/qsqlite.dll`，无需另装 |
+| Python | Anaconda `H:/anaconda3`，环境 **`dl312`**：Python 3.12.16 + torch 2.15.0+cu132 + ultralytics 8.4.210 + onnx 1.23 + onnxruntime 1.31 |
+| GPU | RTX 5060 Ti 8 GB（`torch.cuda.is_available()` 为 True） |
+
 
 1. 装 Qt（含 Qt Charts / Qt SQL 模块）与 ONNX Runtime
 2. 给数据库灌数据，否则首页五张卡片全是 0：
@@ -65,8 +68,9 @@ python tools/import_dataset.py
 3. 构建（两条路，选一条）：
 
 ```bat
-build.bat            :: 一键：Release 到 buildbuild.bat Debug      :: 控制台子系统，能看到 qDebug 输出
-build.bat clean      :: 清掉两个构建目录
+build.bat            :: 一键：Release 到 build\bin
+build.bat Debug      :: 控制台子系统，能看到 qDebug 输出
+build.bat clean      :: 清掉 build 与 build-dbg 两个目录
 ```
 
 换机器只改 `build.bat` 顶部的 `QT_DIR` / `MINGW_DIR` / `ORT_ROOT` 三行。
@@ -79,6 +83,29 @@ cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build -j 8
 ./build/bin/FruitFreshnessDetector.exe
 ```
+
+### Python 环境
+
+Python 侧统一用 Anaconda 的 `dl312`（`torch` / `ultralytics` / `onnx` 都在里面）。
+`H:\anaconda3\envs\dl312` 已写进用户级 `PATH` 最前面，**新开的终端里 `python` 就是它**：
+
+```bat
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+:: 2.15.0+cu132 True
+```
+
+`app/config.ini` 的 `[python] interpreter` 也已指向
+`H:/anaconda3/envs/dl312/python.exe`，训练页 / 量化页调子进程时不用再手填。
+
+已经在用的终端（包括 IDE 里的集成终端）不会自动刷新 PATH，用 `tools\env.bat` 补一下：
+
+```bat
+tools\env.bat                                   :: 开一个已激活的 cmd
+tools\env.bat python tools\check_schema.py      :: 只跑一条命令
+```
+
+工作目录在 `H:` 之外（比如本项目在 `G:`）时，`conda activate` 需要先 `conda init`；
+`env.bat` 直接改 PATH，不依赖 conda 的 hook，任何盘符都能用。
 
 > `build.bat` 里必须保持纯 ASCII。cmd.exe 按系统 ANSI 码页（中文 Windows 是 GBK）
 > 解析批处理，写成 UTF-8 中文注释会把后面的命令切碎，报一堆
@@ -137,8 +164,9 @@ QT_QPA_PLATFORM=offscreen QT_ASSUME_STDERR_HAS_CONSOLE=1 \
 
 ## 已知限制
 
-- **训练 / 量化在本机跑不了**：`ultralytics` 与 `torch` 都没装，`onnx` 也没装。
-  `tools/train_yolo.py`、`tools/export_quantize.py` 会先检测依赖再给出安装提示。
+- **训练还没真正跑过**：依赖已经就绪（Anaconda `dl312` 里有 torch 2.15 + ultralytics 8.4 + CUDA），
+  卡住的是数据——`work/data/data.yaml` 尚未切分、`bbox` 表 0 条标注。
+  流程是：标注（或自动打标）→ `tools/split_dataset.py` 生成 `data.yaml` → 训练页开跑。
 - **`work/deploy/*.onnx` 不是本项目训练出来的权重**，不要拿它演示「新鲜度」。
   两条独立路径（`tools/check_onnx.py` 走 Python onnxruntime，`--infer-test` 走 C++）
   测出同一结论：输出张量 `(1, 84, 8400)`，84 = 4 框 + **80 类 COCO**；
