@@ -62,7 +62,15 @@ python tools/import_dataset.py
 # 只统计不写库：加 --dry-run；想按 4 类建库：加 --class-by group
 ```
 
-3. 构建：
+3. 构建（两条路，选一条）：
+
+```bat
+build.bat            :: 一键：Release 到 buildbuild.bat Debug      :: 控制台子系统，能看到 qDebug 输出
+build.bat clean      :: 清掉两个构建目录
+```
+
+换机器只改 `build.bat` 顶部的 `QT_DIR` / `MINGW_DIR` / `ORT_ROOT` 三行。
+不想用脚本就手敲：
 
 ```bash
 cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -71,6 +79,10 @@ cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build -j 8
 ./build/bin/FruitFreshnessDetector.exe
 ```
+
+> `build.bat` 里必须保持纯 ASCII。cmd.exe 按系统 ANSI 码页（中文 Windows 是 GBK）
+> 解析批处理，写成 UTF-8 中文注释会把后面的命令切碎，报一堆
+> `'_DIR' 不是内部或外部命令`。
 
 调试时加 `-DAPP_CONSOLE=ON`：换成控制台子系统，`qDebug` 才能打到终端
 （GUI 子系统进程没有 stdout，启动失败时窗口一闪而过什么都看不到）。
