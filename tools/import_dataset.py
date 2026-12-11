@@ -335,6 +335,11 @@ def main(argv: list[str] | None = None) -> int:
 
         conn.execute(
             "UPDATE import_batch SET imported_count = ? WHERE id = ?", (inserted, batch_id))
+        if inserted == 0:
+            # 幂等重跑：一张都没新增，这批就不该留下一条 imported_count=0 的空记录，
+            # 否则「这批图谁传的」统计里会多出一堆假的批次
+            conn.execute("DELETE FROM import_batch WHERE id = ?", (batch_id,))
+            batch_id = 0
 
         # dataset 计数：与 image 表实际行数对齐，不信任入参
         total = conn.execute(
