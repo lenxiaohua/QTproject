@@ -1,0 +1,64 @@
+# ---- 数据与模型：体积大、可重生，不进仓库 ----
+dataset_for_labeling/
+archive/
+*.pt
+*.onnx
+work/runs/
+work/models/
+work/data/
+work/pseudo/
+work/labels/
+work/seed_yolo/
+work/deploy/
+
+# ---- 数据库文件：本机运行时生成 ----
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# ---- 构建产物 ----
+build/
+build-*/
+*.o
+*.obj
+*.exe
+*.dll
+*.ilk
+*.pdb
+Makefile
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+
+# ---- Python / Ultralytics 缓存 ----
+__pycache__/
+*.pyc
+.ultralytics/
+.cache/
+torchinductor_*/
+.env
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.user
+*.swp
+Thumbs.db
+desktop.ini
+.write_test.tmp
+_acl-reports/
+.acl-recovery/
+
+# 工作区内部记录（记忆、对话快照），不属于交付物
+.workbuddy/
+
+# 课程原始材料：老师给的 PPT 与报告模板，公开仓库里不放
+*.pptx
+项目报告模板-*.docx
+
+# 截图与冒烟日志保留（答辩要用），不忽略
+!app/docs/*.png
