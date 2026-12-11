@@ -57,8 +57,14 @@ QString slashes(const QString &path)
 
 QColor colorForClass(int classId)
 {
-    // 与类别面板保持一致的语义：0 新鲜（绿）、1 腐败（红）
-    return classId == 0 ? QColor(0x1e, 0x84, 0x49) : QColor(0xc0, 0x39, 0x2b);
+    // 只有 2 类时沿用语义色（0 新鲜绿 / 1 腐败红）；类别数不一致时按调色板轮转，
+    // 避免 80 类的模型把每个类都画成同一种颜色。
+    static const QColor palette[] = {
+        QColor(0x1e, 0x84, 0x49), QColor(0xc0, 0x39, 0x2b), QColor(0x37, 0x8a, 0xdd),
+        QColor(0x8e, 0x44, 0xad), QColor(0xd4, 0x8a, 0x1e), QColor(0x16, 0x8a, 0x8a),
+    };
+    const int count = static_cast<int>(sizeof(palette) / sizeof(palette[0]));
+    return palette[classId % count];
 }
 
 } // namespace
@@ -290,6 +296,28 @@ QStringList InferPage::collectImages(QString *error) const
     return files;
 }
 
+void InferPage::loadClassNames()
+{
+    m_classNames.clear();
+    if (AppContext::isDbOpen()) {
+        for (const DatasetClass &c : AppContext::currentClasses())
+            m_classNames << c.name;
+    }
+    if (m_classNames.isEmpty())
+        m_classNames << QStringLiteral("fresh") << QStringLiteral("rotten");
+}
+
+QString InferPage::classNameFor(int classId) const
+{
+    // 类别数对不上时不要硬套名字：80 类的 COCO 模型会把 person 显示成 fresh
+    if (m_detector && m_detector->classCount() > 0
+        && m_detector->classCount() != m_classNames.size())
+        return QStringLiteral("class %1").arg(classId);
+    if (classId >= 0 && classId < m_classNames.size())
+        return m_classNames.at(classId);
+    return QStringLiteral("class %1").arg(classId);
+}
+
 void InferPage::loadModelIfNeeded()
 {
     const QString path = m_modelEdit->text().trimmed();
@@ -309,6 +337,15 @@ void InferPage::loadModelIfNeeded()
                   .arg(QDir::toNativeSeparators(path))
                   .arg(imgsz)
                   .arg(m_detector->classCount()));
+
+    if (m_detector->classCount() > 0 && m_detector->classCount() != m_classNames.size()) {
+        appendLog(tr("警告：模型有 %1 个类别，当前数据集只有 %2 个 —— "
+                     "这不是用本项目数据训练出来的模型（COCO 预训练权重？）。"
+                     "类别名会显示成 class N，请用训练产出的 best.pt 重新导出/量化。")
+                      .arg(m_detector->classCount())
+                      .arg(m_classNames.size()),
+                  true);
+    }
 }
 
 void InferPage::startInfer()
@@ -343,6 +380,7 @@ void InferPage::startInfer()
     }
 
     m_stopRequested = false;
+    loadClassNames();
     setRunning(true);
     clearTable();
     m_progress->setRange(0, images.size());
@@ -404,12 +442,15 @@ void InferPage::startInfer()
             firstError = detectError;
 
         objects += dets.size();
+        const bool twoClass = (m_classNames.size() == 2);
         for (const OrtDetection &d : dets) {
             confSum += d.conf;
-            if (d.classId == 0)
-                ++fresh;
-            else
-                ++rotten;
+            if (twoClass) {
+                if (d.classId == 0)
+                    ++fresh;
+                else if (d.classId == 1)
+                    ++rotten;
+            }
         }
 
         // 入库
@@ -424,8 +465,7 @@ void InferPage::startInfer()
             rows.reserve(dets.size());
             for (const OrtDetection &d : dets) {
                 rows.append(InferRepo::makeResult(
-                    imageId, path, d.classId,
-                    d.classId == 0 ? QStringLiteral("fresh") : QStringLiteral("rotten"),
+                    imageId, path, d.classId, classNameFor(d.classId),
                     d.conf, d.box.left(), d.box.top(), d.box.right(), d.box.bottom()));
             }
             if (InferRepo::addResults(taskId, rows))
@@ -438,8 +478,7 @@ void InferPage::startInfer()
                 const int row = m_table->rowCount();
                 m_table->insertRow(row);
                 m_table->setItem(row, 0, new QTableWidgetItem(QFileInfo(path).fileName()));
-                m_table->setItem(row, 1, new QTableWidgetItem(
-                    d.classId == 0 ? QStringLiteral("fresh") : QStringLiteral("rotten")));
+                m_table->setItem(row, 1, new QTableWidgetItem(classNameFor(d.classId)));
                 m_table->setItem(row, 2, new QTableWidgetItem(QString::number(d.conf, 'f', 3)));
                 m_table->setItem(row, 3, new QTableWidgetItem(QString::number(d.box.x(), 'f', 1)));
                 m_table->setItem(row, 4, new QTableWidgetItem(QString::number(d.box.y(), 'f', 1)));
@@ -478,9 +517,12 @@ void InferPage::startInfer()
         InferRepo::finishTask(task);
     }
 
-    m_summary->setText(tr("本次：%1 张 / %2 目标（fresh %3，rotten %4）/ 平均置信度 %5 / "
-                          "耗时 %6 s / 入库 %7 条%8")
-                           .arg(done).arg(objects).arg(fresh).arg(rotten)
+    const bool twoClass = (m_classNames.size() == 2);
+    const QString breakdown = twoClass
+        ? tr("（fresh %1，rotten %2）").arg(fresh).arg(rotten)
+        : QString();
+    m_summary->setText(tr("本次：%1 张 / %2 目标%3 / 平均置信度 %4 / 耗时 %5 s / 入库 %6 条%7")
+                           .arg(done).arg(objects).arg(breakdown)
                            .arg(avgConf, 0, 'f', 3)
                            .arg(elapsedMs / 1000.0, 0, 'f', 1)
                            .arg(dbRows)
@@ -532,8 +574,7 @@ void InferPage::showPreview(const QString &imagePath, const QVector<OrtDetection
         painter.drawRect(d.box);
 
         const QString label = QStringLiteral("%1 %2")
-                                  .arg(d.classId == 0 ? QStringLiteral("fresh")
-                                                      : QStringLiteral("rotten"))
+                                  .arg(classNameFor(d.classId))
                                   .arg(d.conf, 0, 'f', 2);
         const QRectF textRect(d.box.left(), qMax(0.0, d.box.top() - 16.0), 90, 16);
         painter.fillRect(textRect, color);

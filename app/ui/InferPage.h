@@ -14,6 +14,7 @@
 #include "OrtDetector.h"
 
 #include <QString>
+#include <QStringList>
 #include <QVector>
 #include <QWidget>
 
@@ -66,6 +67,10 @@ private:
     void showPreview(const QString &imagePath, const QVector<OrtDetection> &dets);
     void clearTable();
     void loadModelIfNeeded();
+    void loadClassNames();
+    /// 类别名以"模型类别数 == 数据集类别数"为前提；不一致时老实显示 class N，
+    /// 不硬套 fresh/rotten（否则一个 80 类的 COCO 模型会把 person 画成 fresh）
+    QString classNameFor(int classId) const;
 
     QLineEdit *m_modelEdit = nullptr;
     QLineEdit *m_sourceEdit = nullptr;
@@ -83,6 +88,7 @@ private:
     QPlainTextEdit *m_log = nullptr;
 
     OrtDetector *m_detector = nullptr;
+    QStringList m_classNames;
     QString m_outputDir;
     bool m_running = false;
     bool m_stopRequested = false;
