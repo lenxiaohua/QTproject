@@ -38,6 +38,8 @@ public:
     bool openFolderPath(const QString &path);
     QString diagnostics() const;
     bool runSelfTest(QString *report, QString *error);
+    // 类别跟随自测：依次切到列表里的前 N 张图，报告每张的"推断类别 vs 面板类别"
+    bool runClassFollowTest(int count, QString *report, QString *error);
     TrainPage *trainPage() const { return m_trainPage; }
     QuantizePage *quantizePage() const { return m_quantizePage; }
     InferPage *inferPage() const { return m_inferPage; }
@@ -130,6 +132,8 @@ private:
     bool isCurrentDirty() const;
     int classIdForName(const QString &name) const;
     QString classNameForId(int id) const;
+    // 看图猜这张图该用哪个类别：已有框以框为准，否则按文件名里的类别名匹配
+    QString inferClassForImage(const QString &path) const;
     QVector<BoxItem *> sceneBoxes() const;
     void refreshSceneClassIds();
     int countBoxesUsingClass(const QString &name) const;

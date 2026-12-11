@@ -27,6 +27,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
@@ -1244,6 +1245,20 @@ void MainWindow::openImage(const QString &path)
     m_scene->clearSelection();
     m_loading = false;
 
+    // 类别跟着图片走。以前是"上一张选了什么，下一张就还是什么"——粘着保留，
+    // 连续标同一组时省事，但苹果标完接着标秋葵就会整批错类，而且要等到
+    // 存盘后翻列表才看得出来。
+    const QString inferred = inferClassForImage(path);
+    if (inferred.isEmpty()) {
+        // 猜不出来（自定义类别、文件名不带类别名）就维持原样，别乱改
+        m_scene->setCurrentClass(m_classPanel->currentClass(),
+                                 m_classPanel->currentIndex());
+    } else if (inferred != m_classPanel->currentClass()) {
+        m_classPanel->selectClass(inferred);   // 会走 classActivated，画布同步
+    } else {
+        m_scene->setCurrentClass(inferred, m_classPanel->currentIndex());
+    }
+
     QTimer::singleShot(0, m_view, &CanvasView::fitToWindow);
     updateCurrentItem();
     updateTitlesAndStatus();
@@ -1450,11 +1465,45 @@ void MainWindow::autoBoxCurrent()
         6000);
 }
 
+// 这张图该用哪个类别？
+//   1. 已经有框 —— 以框上标的类别为准（你手工改过的类别比文件名可信）
+//   2. 没有框 —— 从文件名里找类别名：apple_fresh_0001 -> fresh
+// 两种情况都失败就返回空串，界面保持原样，不硬猜。
+QString MainWindow::inferClassForImage(const QString &path) const
+{
+    const QVector<AnnotationBox> boxes = m_boxes.value(path);
+    if (!boxes.isEmpty()) {
+        QHash<QString, int> votes;
+        for (const AnnotationBox &b : boxes) {
+            if (!b.className.isEmpty())
+                ++votes[b.className];
+        }
+        QString best;
+        int bestCount = 0;
+        for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
+            if (it.value() > bestCount) {
+                best = it.key();
+                bestCount = it.value();
+            }
+        }
+        if (!best.isEmpty())
+            return best;
+    }
+
+    const QString stem = QFileInfo(path).completeBaseName().toLower();
+    const QStringList tokens = stem.split(
+        QRegularExpression(QStringLiteral("[^a-z0-9]+")), Qt::SkipEmptyParts);
+    for (const QString &cls : m_classes) {
+        if (!cls.isEmpty() && tokens.contains(cls.toLower()))
+            return cls;
+    }
+    return QString();
+}
+
 int MainWindow::classIdForName(const QString &name) const
 {
     return m_classes.indexOf(name);
 }
-
 QString MainWindow::classNameForId(int id) const
 {
     if (id < 0 || id >= m_classes.size())
@@ -1777,4 +1826,48 @@ bool MainWindow::runSelfTest(QString *report, QString *error)
                       .arg(3);
     }
     return true;
+}
+
+// 类别跟随自测：依次切到前 count 张图，看面板与画布的当前类别是否等于这张图
+// "该有"的类别。这不是走 UI 的点击路径，但它覆盖了 openImage 里真正改类别那段。
+bool MainWindow::runClassFollowTest(int count, QString *report, QString *error)
+{
+    if (m_images.isEmpty() || !m_scene) {
+        if (error)
+            *error = tr("自测需要先打开一个图片目录。");
+        return false;
+    }
+    if (m_classes.isEmpty()) {
+        if (error)
+            *error = tr("自测需要至少一个类别。");
+        return false;
+    }
+
+    QStringList lines;
+    int mismatch = 0;
+    const int n = qMin(count, m_images.size());
+    for (int i = 0; i < n; ++i) {
+        const QString path = m_images.at(i).imagePath;
+        openImage(path);
+
+        const QString expect = inferClassForImage(path);
+        const QString panel = m_classPanel->currentClass();
+        const QString canvas = m_scene->currentClass();
+        const bool ok = expect.isEmpty() || (panel == expect && canvas == expect);
+        if (!ok)
+            ++mismatch;
+
+        lines << QStringLiteral("%1  expect=%2  panel=%3  canvas=%4  %5")
+                     .arg(QFileInfo(path).fileName())
+                     .arg(expect.isEmpty() ? QStringLiteral("(不猜)") : expect)
+                     .arg(panel.isEmpty() ? QStringLiteral("(空)") : panel)
+                     .arg(canvas.isEmpty() ? QStringLiteral("(空)") : canvas)
+                     .arg(ok ? QStringLiteral("OK") : QStringLiteral("MISMATCH"));
+    }
+
+    if (report)
+        *report = lines.join(QLatin1Char('\n'));
+    if (mismatch > 0 && error)
+        *error = tr("%1/%2 张类别不符").arg(mismatch).arg(n);
+    return mismatch == 0;
 }

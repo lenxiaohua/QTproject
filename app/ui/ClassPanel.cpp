@@ -98,6 +98,24 @@ int ClassPanel::currentIndex() const
     return m_list->currentRow();
 }
 
+void ClassPanel::selectClass(const QString &name)
+{
+    if (name.isEmpty())
+        return;
+    for (int i = 0; i < m_list->count(); ++i) {
+        if (m_list->item(i)->data(Qt::UserRole).toString() != name)
+            continue;
+        // 行号没变时 setCurrentRow 不发信号，但画布的当前类别仍要确保一致，
+        // 所以这里补一次显式通知。
+        if (m_list->currentRow() == i) {
+            emit classActivated(name, i);
+        } else {
+            m_list->setCurrentRow(i);   // 走 currentRowChanged → onCurrentRowChanged
+        }
+        return;
+    }
+}
+
 void ClassPanel::setClassesFile(const QString &path)
 {
     if (path.isEmpty()) {

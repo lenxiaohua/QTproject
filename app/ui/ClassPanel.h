@@ -16,6 +16,8 @@ public:
     void setClasses(const QStringList &classes, const QString &current = QString());
     QString currentClass() const;
     int currentIndex() const;
+    // 按名字切到某一类（会走和点击同一条信号链，画布的当前类别跟着变）
+    void selectClass(const QString &name);
     void setClassesFile(const QString &path);
 
 signals:

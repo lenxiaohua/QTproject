@@ -135,6 +135,12 @@ int main(int argc, char *argv[])
         QStringLiteral("框交互自测：给当前首图放一个框，模拟鼠标拖动与拉角，打印前后坐标后退出"));
     parser.addOption(dragTestOption);
 
+    QCommandLineOption classTestOption(
+        QStringLiteral("class-test"),
+        QStringLiteral("类别跟随自测：依次切前 N 张图，报告推断类别与面板/画布是否一致"),
+        QStringLiteral("count"));
+    parser.addOption(classTestOption);
+
     parser.process(app);
 
     // 用 setOverride 而不是 setValue：--db 是一次性参数，写回 config.ini 的话
@@ -262,6 +268,25 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(openOption))
         window.openFolderPath(parser.value(openOption));
+
+    // ---- 类别跟随自测：切图时右侧面板有没有跟着图片走 ----
+    if (parser.isSet(classTestOption)) {
+        const int count = parser.value(classTestOption).toInt();
+        QTimer::singleShot(100, &window, [&window, count]() {
+            QString report;
+            QString error;
+            const bool ok = window.runClassFollowTest(count > 0 ? count : 8, &report,
+                                                      &error);
+            qInfo().noquote() << (ok ? QStringLiteral("[类别跟随自测] 全部一致")
+                                     : QStringLiteral("[类别跟随自测] 有不一致"));
+            for (const QString &line : report.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                qInfo().noquote() << QStringLiteral("  ") + line;
+            if (!ok)
+                qCritical().noquote() << QStringLiteral("[类别跟随自测]") << error;
+            std::fflush(nullptr);
+            std::exit(ok ? 0 : 7);
+        });
+    }
 
     // ---- 自动打框的界面自测：真正走一遍按钮那条路 ----
     // 单元级别的算法验证有 --autobox-test，但"能编过 ≠ 点得动"是这个项目
