@@ -194,3 +194,12 @@ model.add_callback("on_train_epoch_end", on_epoch_end)   # 稳定接口
     挂到 parent 上，或者干脆提升作用域。
 13. **命令行参数直接写 `QSettings`** —— `--db` 一次调试，配置文件被永久改掉。
     临时参数就该只在内存里。
+14. **`QString()` 是 null，不是空串** —— 把它 `addBindValue` 进 SQLite，
+    写下去的是**显式 NULL**，`NOT NULL DEFAULT ''` 的列照样 `constraint failed`
+    （DEFAULT 只在 INSERT 里整列不出现时才生效）。`data_yaml_path`、`image.sha256`
+    这些"启动时就该是空串"的列全踩这个坑。静态检查查不出来，只有真的打开一个
+    新目录去登记数据集才会暴露 —— 而这条路径以前从没被执行过（库是 Python 脚本灌的）。
+    补 `Db::textOrEmpty()`，所有 NOT NULL 文本列统一包一层。
+15. **找不到解释器就等于"没装库"** —— `python` 指向了工具自带的 3.13，于是断言
+    "本机没有 torch/ultralytics"，实际它们都在 Anaconda `dl312` 里。
+    与坑 10 同源：先 `which python`、再下结论。
