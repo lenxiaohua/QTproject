@@ -180,6 +180,29 @@ def check_sql_columns() -> None:
                     problems.append(f"db/{cpp.name}: {const} 里的列在 {table} 不存在 -> {missing}")
 
 
+def check_cmake_sources() -> None:
+    """CMake 里列的源文件必须都真实存在，磁盘上的 .cpp 也不能漏列（否则链接时才报错）。"""
+    cmake = (APP / "CMakeLists.txt").read_text(encoding="utf-8")
+    m = re.search(r"set\(APP_SOURCES(.*?)\n\)", cmake, re.S)
+    if not m:
+        problems.append("app/CMakeLists.txt: 找不到 APP_SOURCES 列表")
+        return
+    block = m.group(1)
+    listed = [tok for tok in block.split() if tok.endswith((".cpp", ".h", ".qrc"))]
+
+    for rel in listed:
+        if not (APP / rel).is_file():
+            problems.append(f"app/CMakeLists.txt: 列了不存在的文件 {rel}")
+
+    on_disk = set()
+    for sub in ("ui", "db", "infer"):
+        for f in (APP / sub).glob("*.cpp"):
+            on_disk.add(f"{sub}/{f.name}")
+    missing = sorted(f for f in on_disk if f not in listed)
+    if missing:
+        problems.append(f"app/CMakeLists.txt: 漏列源文件 {missing}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -201,6 +224,7 @@ def main() -> int:
     check_python()
     check_json_protocol()
     check_sql_columns()
+    check_cmake_sources()
 
     print(f"\n检查了 {len(sources)} 个 C++ 文件 + tools/*.py + schema.sql")
     if problems:

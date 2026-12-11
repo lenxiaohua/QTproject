@@ -17,6 +17,7 @@
 #include <QHeaderView>
 #include <QImageReader>
 #include <QInputDialog>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>

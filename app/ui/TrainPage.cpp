@@ -430,7 +430,6 @@ void TrainPage::startTraining()
     const QString name = QStringLiteral("run_%1")
                              .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")));
     m_runName = name;
-    createDatabaseRun();
 
     m_process = new QProcess(this);
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
@@ -460,6 +459,9 @@ void TrainPage::startTraining()
 
     setRunning(true);
     m_statusLabel->setText(tr("训练中…"));
+    connect(m_process, &QProcess::started, this, [this]() {
+        createDatabaseRun();      // 等进程真的起来，train_run 里才有真实 pid
+    });
     m_process->start(python, args);
 
     AppConfig::setValue(QStringLiteral("train/epochs"), QString::number(m_epochsSpin->value()));

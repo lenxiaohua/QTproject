@@ -10,6 +10,7 @@ work/pseudo/
 work/labels/
 work/seed_yolo/
 work/deploy/
+work/ppt_text.txt
 
 # ---- 数据库文件：本机运行时生成 ----
 *.db
