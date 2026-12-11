@@ -7,8 +7,8 @@
 ## 一条链路
 
 ```
-数据集(6004 张) → Qt 标注工具 → 切分 data.yaml → YOLO11 训练 → INT8 量化
-                              → C++ ONNX Runtime 推理 → 结果入库 → 统计可视化
+数据集(6004 张) → Qt 标注工具(自动打框 + 人工补漏) → 切分 data.yaml → YOLO11 训练
+               → INT8 量化 → C++ ONNX Runtime 推理 → 结果入库 → 统计可视化
 ```
 
 对应 PPT 的必做项：标注 / 训练 / 模型量化 / 图像分析 + 数据库与结果可视化。
@@ -20,7 +20,7 @@
 |---|---|---|
 | 首页 | 统计信息：总数 / 已标 / 待标 / 框数 / 进度，类别分布柱状图，标记者工作量 | `v_dataset_progress` 等 6 个视图 |
 | 数据集 | 登记目录、导入图片、管类别、切分生成 `data.yaml` | `dataset` / `dataset_class` / `image` |
-| 标注 | 放大缩小旋转平移、画框改类、导出 YOLO txt | 保存时同时写 txt 与 `bbox` 表 |
+| 标注 | 放大缩小旋转平移、画框改类、**自动打框**、导出 YOLO txt | 保存时同时写 txt 与 `bbox` 表 |
 | 训练 | 选 `data.yaml`、设参数、实时看 loss/mAP 曲线、可停止 | QProcess 调 `tools/train_yolo.py --qt-json` |
 | 量化 | 导出 ONNX + INT8 静态量化 + FP32/INT8 对比表 | `tools/export_quantize.py` |
 | 推理 | **C++ 进程内** ONNX Runtime，不再走 Python | `app/infer/OrtDetector` |
@@ -112,23 +112,63 @@ tools\env.bat python tools\check_schema.py      :: 只跑一条命令
 工作目录在 `H:` 之外（比如本项目在 `G:`）时，`conda activate` 需要先 `conda init`；
 `env.bat` 直接改 PATH，不依赖 conda 的 hook，任何盘符都能用。
 
-### 先手标 100 张种子
+### 数据标注：先自动打框，再人工补漏
 
-数据集本身**一张标注都没有**，全标 6004 张不现实，所以走这条路：
-人工标 100 张 → 训种子模型 → `auto_label.py` 批量伪标签 → 人工只复核低置信度那批。
+数据集本身**一张标注都没有**。6004 张全手标不现实，默认走这条：
+
+```bash
+# 1. 全量生成预标注框（不需要模型、不需要 GPU，48 秒跑完 6000 张）
+python tools/auto_box.py --source dataset_for_labeling --out work/pseudo \
+       --skip-labeled-dir work/seed
+
+# 2. 打开程序复核：文件 → 打开图片目录 → work/pseudo
+#    6004 张已经全带框了，你只需要看框正不正、类别对不对，改完 Ctrl+S
+#    单张重框按 A（自动打框）
+
+# 3. 切分成训练集
+python tools/split_dataset.py --source work/pseudo --out work/dataset \
+       --val 0.2 --names fresh rotten --mode link
+```
+
+**这一步没有用 YOLO，是有原因的。** 拿 `work/deploy/best.onnx`（COCO 80 类）实测了 160 张：
+
+| 组 | 检出「apple」的比例 | 说明 |
+|---|---|---|
+| apple_fresh | 82% | conf 中位 0.65，可以用 |
+| apple_rotten | **30%** | 腐烂后外观变了，COCO 的 apple 认不出 |
+| okra_fresh | 2% | 框只有全图 2.5% 面积，纯噪声 |
+| okra_rotten | 5% | 同上 |
+
+只能覆盖全库 28%，而 6004 张里 16% 是秋葵，等于白跑一半。
+
+改用**非白像素的最大连通域**定位「内容区域」。抽样看下来，四组图全部是
+「白色/浅色画布 + 中间嵌一张照片」的构图（电商图、实拍图、田间照都这样），
+主体和画布之间有一条干净白边。实测：
+
+- 与你手标的 7 个框：**IoU 中位 0.86**（最低 0.777）
+- 全量 5997 张：**0 失败**，48 秒
+- 无监督质检（框内前景填充率 0.816、框外残留 0.115）：0 张可疑
+
+类别不靠模型猜 —— 数据集的标签本来就是图片级的，`apple_fresh_0001.png`
+的类别从文件名就能读出来，自动化的只有「位置」这一件事。
+
+框的语义要说清：它框的是**画面里那张内容照片的区域**，不是果实的精确轮廓。
+主体撑满画幅的图（678 张，占 11%）框会退化成整图，这是对的，不是 bug。
+
+#### 手工标种子（可选，想要更高质量时）
 
 ```bash
 python tools/pick_seed.py       # 分层挑图到 work/seed：硬链接，几乎不占硬盘
 # apple_fresh 28 / apple_rotten 28 / okra_fresh 24 / okra_rotten 20
-# okra_rotten 全库只有 338 张，故意多给 —— 按比例抽只剩 6 张，稀有一类直接学不会
 ```
 
-然后打开程序 → **文件 → 打开图片目录 → `work/seed`**，左侧「未标注(100)」逐张画框：
+然后 **文件 → 打开图片目录 → `work/seed`**，左侧「未标注(100)」逐张画框：
 
 - 类别面板里先点中 `fresh` 或 `rotten`，新画的框就用这个类；
-- 一张图里有几个果子就画几个框，框住**果实轮廓**、不要把背景框进来；
-- `Ctrl+S` 保存（同时写 txt 和 `bbox` 表），再点「下一张」；
-- 100 张按每张 15 秒算，约 25 分钟。
+  **类别是粘着保留的**，切图不会重置，整批标错就是这里出的问题 —— 状态栏会显示当前类别
+- 一张图里有几个果子就画几个框，框住**果实轮廓**、不要把背景框进来
+- `Ctrl+S` 保存（同时写 txt 和 `bbox` 表），再点「下一张」
+- 100 张按每张 15 秒算，约 25 分钟
 
 种子目录会被自动登记成一条数据集（`root_path` 指过去），所以标注页顶部的
 「已标注 / 未标注」和首页进度条都能看到真实进度。
@@ -149,6 +189,8 @@ python tools/pick_seed.py       # 分层挑图到 work/seed：硬链接，几乎
 | `--smoke-test` | 逐页切 7 个标签截图到 `app/docs/ui_*.png` 后退出（页面截图就是这么来的） |
 | `--self-test` | 给首图写 3 个框，同时落 txt 和数据库，打印路径与框数后退出 |
 | `--infer-test <图片>` | 用 C++ 推理器跑一张图，打印类别/置信度/框/耗时后退出 |
+| `--autobox-test <图片>` | 只跑自动打框算法，打印像素框与 YOLO 归一化坐标 |
+| `--autobox-ui` | 打开目录 → 真调一次「自动打框」→ 截图 `app/docs/autobox_ui.png` 后退出 |
 | `--model <onnx>` | 配合 `--infer-test` 指定权重 |
 | `--db <文件>` | 临时换库。**只影响本次进程**，不写回 `config.ini` |
 | `--open <目录>` | 启动时直接打开图片目录 |
@@ -191,8 +233,11 @@ QT_QPA_PLATFORM=offscreen QT_ASSUME_STDERR_HAS_CONSOLE=1 \
 ## 已知限制
 
 - **训练还没真正跑过**：依赖已经就绪（Anaconda `dl312` 里有 torch 2.15 + ultralytics 8.4 + CUDA），
-  卡住的是数据——`work/data/data.yaml` 尚未切分、`bbox` 表 0 条标注。
-  流程是：标注（或自动打标）→ `tools/split_dataset.py` 生成 `data.yaml` → 训练页开跑。
+  伪标签也已经生成并切分好（`work/dataset`，train 4803 / val 1201），
+  只差最后一步 `tools/train_yolo.py` 开跑。
+- **伪标签是「位置对、语义弱」**：框来自前景分割，类别来自文件名。训出来的模型
+  学到的是「框住画面里的主体」，不是「挑剔地找果实」。对课程作业够用，
+  但它不会比人工标注训出来的更准 —— 这是用 48 秒换 25 小时的代价，要讲清楚。
 - **`work/deploy/*.onnx` 不是本项目训练出来的权重**，不要拿它演示「新鲜度」。
   两条独立路径（`tools/check_onnx.py` 走 Python onnxruntime，`--infer-test` 走 C++）
   测出同一结论：输出张量 `(1, 84, 8400)`，84 = 4 框 + **80 类 COCO**；
@@ -215,6 +260,9 @@ QT_QPA_PLATFORM=offscreen QT_ASSUME_STDERR_HAS_CONSOLE=1 \
 | 界面能否建起来 | `--smoke-test` 逐页截图 7 张 | 通过，截图见上 |
 | 标注 → txt → 数据库 | `--self-test` 写 3 个框后查库 | txt 3 行、`bbox` 3 行、视图联动正确 |
 | C++ ORT 推理 | `--infer-test` 跑真实图片 | 通过，28~66 ms/张，框位置正确 |
+| 自动打框算法 | `--autobox-test` 与 `tools/auto_box.py` 对同一张图 | 坐标一致（xc 完全相同），面积差 0.6% |
+| 自动打框按钮 | `--autobox-ui` 真调一次再截图 | 已生成 1 个 fresh 框，占画面 85%，列表同步标 `[1] *` |
+| 全量预标注 | `tools/auto_box.py` 跑 5997 张 | 0 失败，48 秒，类别数与数据集完全对得上 |
 | C/S 服务端 | `python tools/api_server.py --selftest` | 10 条断言全过 |
 | 数据库结构 | `python tools/check_schema.py` | 建表/视图/约束全过 |
 | 静态一致性 | `python tools/check_app.py` | 33 个 C++ 文件 + 工具脚本 + schema，无问题 |
